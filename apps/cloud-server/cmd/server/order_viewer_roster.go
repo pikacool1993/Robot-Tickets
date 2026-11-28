@@ -29,6 +29,11 @@ func (s *Server) adminViewerRoster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	where, args := orderRosterScope(r.URL.Query())
+	if where == "" {
+		where = " WHERE admin_deleted_at IS NULL"
+	} else {
+		where += " AND admin_deleted_at IS NULL"
+	}
 	rows, err := s.db.QueryContext(r.Context(), "SELECT viewer_ciphertext,viewer_nonce,viewer_key_version FROM agent_orders"+where+" ORDER BY created_at DESC,id DESC", args...)
 	if err != nil {
 		s.adminFailure(w, 500, s.adminKeyID, "internal_error", "Unable to read viewer roster")

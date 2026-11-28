@@ -70,6 +70,9 @@ func main() {
 	if err = ensureOrderIPColumn(ctx, db); err != nil {
 		log.Fatal(err)
 	}
+	if err = ensureAdminOrderColumns(ctx, db); err != nil {
+		log.Fatal(err)
+	}
 	if err = seedBusinessTemplates(ctx, db); err != nil {
 		log.Fatal(err)
 	}
@@ -116,6 +119,11 @@ func main() {
 	mux.HandleFunc("GET /api/admin/v1/agents/{id}/orders", s.listAdminOrders)
 	mux.HandleFunc("POST /api/admin/v1/agents/{id}/orders/{order}/reveal-viewers", s.revealOrderViewers)
 	mux.HandleFunc("GET /api/admin/v1/orders", s.listAllAdminOrders)
+	mux.HandleFunc("GET /api/admin/v1/orders/ip-stats", s.orderIPStats)
+	mux.HandleFunc("POST /api/admin/v1/tools/match-detail", s.adminMatchDetail)
+	mux.HandleFunc("DELETE /api/admin/v1/orders", s.deleteAllAdminOrders)
+	mux.HandleFunc("PATCH /api/admin/v1/orders/{order}/notification", s.setOrderNotification)
+	mux.HandleFunc("DELETE /api/admin/v1/orders/{order}", s.deleteAdminOrder)
 	mux.HandleFunc("POST /api/admin/v1/orders/viewer-roster", s.adminViewerRoster)
 	mux.HandleFunc("POST /api/admin/v1/orders/{order}/reveal-viewers", s.revealAllAdminOrderViewers)
 	mux.HandleFunc("PATCH /api/admin/v1/agents/{id}", s.updateAgent)

@@ -369,9 +369,10 @@ func protocolBindings(bindings map[int64]protocols.Binding) map[int64]protocolBi
 
 func syncOrderPayload(record OrderRecord, detail business.OrderDetail, detailErr error) json.RawMessage {
 	type seat struct {
-		Tier string `json:"tier"`
-		Row  int    `json:"row"`
-		Seat int    `json:"seat"`
+		Price string `json:"price,omitempty"`
+		Tier  string `json:"tier"`
+		Row   int    `json:"row"`
+		Seat  int    `json:"seat"`
 	}
 	type viewer struct {
 		Name  string `json:"name"`
@@ -398,7 +399,7 @@ func syncOrderPayload(record OrderRecord, detail business.OrderDetail, detailErr
 			deadline = &paymentDeadline
 			tiers = []string{}
 			for _, ticket := range detail.Bill {
-				seats = append(seats, seat{ticket.EstateName, ticket.Row, ticket.Seat})
+				seats = append(seats, seat{ticket.Price, ticket.EstateName, ticket.Row, ticket.Seat})
 				viewers = append(viewers, viewer{ticket.RealName, ticket.Phone})
 				tiers = append(tiers, ticket.EstateName)
 			}

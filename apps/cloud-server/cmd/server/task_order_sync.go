@@ -189,9 +189,10 @@ type orderSyncInput struct {
 	Simulated       bool          `json:"simulated"`
 }
 type orderSeat struct {
-	Tier string `json:"tier"`
-	Row  int    `json:"row"`
-	Seat int    `json:"seat"`
+	Price string `json:"price,omitempty"`
+	Tier  string `json:"tier"`
+	Row   int    `json:"row"`
+	Seat  int    `json:"seat"`
 }
 type orderViewer struct {
 	Name  string `json:"name"`
@@ -361,6 +362,7 @@ func (s *Server) listAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 			args = append(args, date)
 		}
 	}
+	where = append(where, "admin_deleted_at IS NULL")
 	whereSQL := ""
 	if len(where) > 0 {
 		whereSQL = " WHERE " + strings.Join(where, " AND ")
@@ -370,7 +372,7 @@ func (s *Server) listAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 		s.adminFailure(w, 500, s.adminKeyID, "internal_error", "Unable to count orders")
 		return
 	}
-	querySQL := "SELECT id,agent_name,client_number,client_instance_id,task_id,order_id,match_id,match_name,ticket_count,tiers,seats,created_at,payment_deadline,detail_status,simulated,order_ip,viewer_ciphertext,viewer_nonce,viewer_key_version,received_at FROM agent_orders" + whereSQL + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?"
+	querySQL := "SELECT id,agent_name,client_number,client_instance_id,task_id,order_id,match_id,match_name,ticket_count,tiers,seats,created_at,payment_deadline,detail_status,simulated,order_ip,viewer_ciphertext,viewer_nonce,viewer_key_version,received_at,admin_notified FROM agent_orders" + whereSQL + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?"
 	pageArgs := append(append([]any{}, args...), limit, (page-1)*limit)
 	rows, err := s.db.QueryContext(r.Context(), querySQL, pageArgs...)
 	if err != nil {
@@ -383,11 +385,11 @@ func (s *Server) listAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 		var id, taskID int64
 		var agentName, client, instance, orderID, matchID, matchName, detailStatus, version, orderIP string
 		var ticketCount int
-		var simulated bool
+		var simulated, notified bool
 		var tiers, seats, cipherText, nonce []byte
 		var created, received time.Time
 		var deadline sql.NullTime
-		if err := rows.Scan(&id, &agentName, &client, &instance, &taskID, &orderID, &matchID, &matchName, &ticketCount, &tiers, &seats, &created, &deadline, &detailStatus, &simulated, &orderIP, &cipherText, &nonce, &version, &received); err != nil || version != s.credentialKeyVersion {
+		if err := rows.Scan(&id, &agentName, &client, &instance, &taskID, &orderID, &matchID, &matchName, &ticketCount, &tiers, &seats, &created, &deadline, &detailStatus, &simulated, &orderIP, &cipherText, &nonce, &version, &received, &notified); err != nil || version != s.credentialKeyVersion {
 			s.adminFailure(w, 500, s.adminKeyID, "internal_error", "Unable to read orders")
 			return
 		}
@@ -400,7 +402,7 @@ func (s *Server) listAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 		for i := range viewers {
 			viewers[i].Phone = maskPhone(viewers[i].Phone)
 		}
-		items = append(items, map[string]any{"id": id, "agent_name": agentName, "client_number": client, "client_instance_id": instance, "task_id": taskID, "order_id": orderID, "match_id": matchID, "match_name": matchName, "ticket_count": ticketCount, "tiers": json.RawMessage(tiers), "seats": json.RawMessage(seats), "created_at": created, "payment_deadline": nullableTime(deadline), "detail_status": detailStatus, "simulated": simulated, "order_ip": orderIP, "viewers": viewers, "received_at": received})
+		items = append(items, map[string]any{"id": id, "agent_name": agentName, "client_number": client, "client_instance_id": instance, "task_id": taskID, "order_id": orderID, "match_id": matchID, "match_name": matchName, "ticket_count": ticketCount, "tiers": json.RawMessage(tiers), "seats": json.RawMessage(seats), "created_at": created, "payment_deadline": nullableTime(deadline), "detail_status": detailStatus, "simulated": simulated, "order_ip": orderIP, "viewers": viewers, "received_at": received, "notified": notified})
 	}
 	if err := rows.Err(); err != nil {
 		s.adminFailure(w, 500, s.adminKeyID, "internal_error", "Unable to read orders")

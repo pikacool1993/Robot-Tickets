@@ -18,7 +18,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/cloud-s
 
 FROM debian:bookworm-slim
 
-RUN useradd --system --uid 10001 --no-create-home appuser
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --no-create-home appuser
 WORKDIR /app
 COPY --from=builder /out/cloud-server /app/cloud-server
 COPY migrations /app/migrations

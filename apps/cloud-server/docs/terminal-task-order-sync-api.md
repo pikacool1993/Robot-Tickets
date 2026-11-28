@@ -52,3 +52,15 @@ Each snapshot replaces the authenticated terminal's current task set. `revision`
 
 - `GET /api/admin/v1/agents/{agent_id}` includes `task_summary` for terminals that have uploaded at least one snapshot; absent `task_summary` means not yet reported.
 - `GET /api/admin/v1/agents/{agent_id}/terminals/{client_instance_id}/tasks` returns the specific task IDs and statuses. A never-reported terminal returns `synced:false`; an uploaded empty snapshot returns `synced:true` and zero tasks.
+
+## Admin order notification and removal
+
+- Order search returns `notified`, maintained independently from local-agent notification flags. Existing records default to false.
+- `PATCH /api/admin/v1/orders/{order_record_id}/notification` accepts `{"notified":true}` or `{"notified":false}`. The checkbox persists this value. Copying the payment reminder marks the record only after clipboard success; copying viewer names does not mark it.
+- `DELETE /api/admin/v1/orders/{order_record_id}` requires `{"confirm":true}`. This hides the server record from order search and its viewer roster, without cancelling the ticket order or deleting the local-agent record. A deletion marker prevents repeated client uploads from recreating the search entry.
+- `DELETE /api/admin/v1/orders` with `{"confirm":true}` deletes all currently visible backend order records across agents, terminals and matches, regardless of query filters or pagination. It returns `{"deleted":12}` with the affected count. Deletion markers and a single audit event commit atomically; empty databases return zero. The “删除全部” button explicitly confirms this scope before requesting the operation. Future new orders remain visible.
+- Both writes require administrator authentication and commit the change and audit event in one transaction. Missing/deleted records return 404.
+- Seats now accept an optional string `price` containing the issued ticket unit price. New local-agent uploads supply it from order details. Historical accepted payloads remain unchanged; the admin reminder uses “票价待确认” if no price was uploaded.
+- The order table has ten columns: 操作、已通知、观演人、票务信息、联系方式、出票时间、场次、订单信息、代理商 / 终端、删除. The payment deadline remains in reminder text but is not a table column. Checked rows use a green background.
+- The page and sidebar are titled “订单列表”; the first column uses “姓名” and “通知” buttons on one line.
+- Server startup upgrades existing databases with `admin_notified` and `admin_deleted_at` columns; rebuild and restart cloud-server to enable these endpoints. New ticket prices also require rebuilding local-agent.

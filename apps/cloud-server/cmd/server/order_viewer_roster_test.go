@@ -34,9 +34,9 @@ func TestAdminViewerRoster(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				where := ""
+				where := " WHERE admin_deleted_at IS NULL"
 				if mode == "filtered" {
-					where = " WHERE agent_id=? AND client_number=? AND match_id=?"
+					where = " WHERE agent_id=? AND client_number=? AND match_id=? AND admin_deleted_at IS NULL"
 				}
 				q := mock.ExpectQuery(regexp.QuoteMeta("SELECT viewer_ciphertext,viewer_nonce,viewer_key_version FROM agent_orders" + where + " ORDER BY created_at DESC,id DESC"))
 				if mode == "filtered" {
@@ -101,13 +101,13 @@ func TestAdminViewerRoster(t *testing.T) {
 func TestAdminOrdersMatchIDAndPagination(t *testing.T) {
 	s, mock := syncFixture(t)
 	expectAdmin(mock)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM agent_orders WHERE agent_id=? AND client_number=? AND match_id=?")).WithArgs("agent", "A01", "match").WillReturnRows(sqlmock.NewRows([]string{"total"}).AddRow(250))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM agent_orders WHERE agent_id=? AND client_number=? AND match_id=? AND admin_deleted_at IS NULL")).WithArgs("agent", "A01", "match").WillReturnRows(sqlmock.NewRows([]string{"total"}).AddRow(250))
 	created := time.Date(2026, 11, 21, 6, 0, 0, 0, time.UTC)
 	ciphertext, nonce, err := auth.SealSecret(s.credentialKey, `[{"name":"模拟用户","phone":"13800000000"}]`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := sqlmock.NewRows([]string{"id", "agent_name", "client_number", "client_instance_id", "task_id", "order_id", "match_id", "match_name", "ticket_count", "tiers", "seats", "created_at", "payment_deadline", "detail_status", "simulated", "order_ip", "viewer_ciphertext", "viewer_nonce", "viewer_key_version", "received_at"}).AddRow(8, "owner", "A01", "instance", 1, "SIM-123", "match", "example", 1, []byte(`["A区"]`), []byte(`[]`), created, nil, "complete", true, "192.0.2.10", ciphertext, nonce, "v1", created)
+	rows := sqlmock.NewRows([]string{"id", "agent_name", "client_number", "client_instance_id", "task_id", "order_id", "match_id", "match_name", "ticket_count", "tiers", "seats", "created_at", "payment_deadline", "detail_status", "simulated", "order_ip", "viewer_ciphertext", "viewer_nonce", "viewer_key_version", "received_at", "admin_notified"}).AddRow(8, "owner", "A01", "instance", 1, "SIM-123", "match", "example", 1, []byte(`["A区"]`), []byte(`[]`), created, nil, "complete", true, "192.0.2.10", ciphertext, nonce, "v1", created, true)
 	mock.ExpectQuery("SELECT id,agent_name,client_number.*WHERE agent_id=\\? AND client_number=\\? AND match_id=\\?.*LIMIT \\? OFFSET \\?").WithArgs("agent", "A01", "match", 200, 200).WillReturnRows(rows)
 	w := httptest.NewRecorder()
 	s.listAllAdminOrders(w, httptest.NewRequest("GET", "/api/admin/v1/orders?agent_id=agent&client_number=A01&match_id=match&page=2&limit=200", nil))
