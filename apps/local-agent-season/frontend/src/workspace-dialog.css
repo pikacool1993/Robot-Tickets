@@ -1,0 +1,60 @@
+.tw-dialog {
+  --panel: var(--app-panel);
+  --ink: var(--app-ink);
+  --muted: var(--app-muted);
+  --line: var(--app-line);
+  --soft: var(--app-soft);
+  --active: var(--app-accent);
+  width: 420px;
+  max-width: calc(100vw - 24px);
+  max-height: 85vh;
+  padding: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 15px 50px var(--app-shadow);
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.tw-dialog h2, .tw-dialog p { margin: 0; letter-spacing: normal; }
+.tw-dialog h2 { font-size: 17px; font-weight: 600; }
+.tw-dialog p { color: var(--muted); line-height: 1.6; }
+.tw-dialog button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 11px;
+}
+.tw-dialog button:hover:not(:disabled) { background: var(--soft); }
+.tw-dialog button:focus-visible { outline: 2px solid var(--active); outline-offset: 3px; }
+.tw-dialog button:disabled { cursor: default; opacity: .55; }
+.tw-dialog button.tw-primary {
+  background: var(--active);
+  border-color: var(--active);
+  color: var(--app-on-accent);
+}
+.tw-dialog button.tw-primary:hover:not(:disabled) { background: var(--app-accent-hover); }
+.tw-dialog .tw-alert {
+  border: 1px solid var(--app-warning-line);
+  background: var(--app-warning-bg);
+  color: var(--app-warning);
+  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.tw-dialog::backdrop{background:var(--app-backdrop)}
+.tw-dialog-head{position:sticky;top:0;z-index:2;background:var(--panel);padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.tw-dialog-head p{font-size:12px;margin-top:4px}
+.tw-dialog-content{padding:20px}
+.tw-dialog-footer{position:sticky;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted);z-index:2}
+.tw-dialog-footer>div{display:flex;gap:8px}
+@media(max-width:1000px){
+.tw-dialog-head,.tw-dialog-content,.tw-dialog-footer{padding:16px}
+}
+@media (pointer: coarse) {
+  .tw-dialog button { min-height: 44px; }
+}

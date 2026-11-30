@@ -1,0 +1,104 @@
+Request
+POST https://fccdn1.k4n.cc/fc/wx_api/v1/GroupTicket/inventoryStatus?lid2=255143 HTTP/1.1
+Host: fccdn1.k4n.cc
+Connection: keep-alive
+Content-Length: 2
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjI1NTE0Mywib2lkIjoiY2IwZDRiYjA2ODNhZmVmMWFiOGNlMzE4ZjdkNTZlMzMiLCJsaWQiOjAsInNpZGUiOiJ3eF9hcGkiLCJhdWQiOiIiLCJleHAiOjE3NzI2MDQ0NTIsImlhdCI6MTc3MjUzMjQ1MiwiaXNzIjoiIiwianRpIjoiYTVjMTQyYzMyNmYxNjFjM2JjNmY4ODdjZDA4ZTU0NWMiLCJuYmYiOjE3NzI1MzI0NTIsInN1YiI6IiJ9.vzc_4Io57CjxZXdh36wE0SvZwyTIuZlpML7OS4gnNVI
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf254160e) XWEB/18055
+xweb_xhr: 1
+Content-Type: application/json;charset:utf-8;
+Accept: */*
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Mode: cors
+Sec-Fetch-Dest: empty
+Referer: https://servicewechat.com/wxffa42ecd6c0e693d/78/page-frame.html
+Accept-Encoding: gzip, deflate, br
+Accept-Language: zh-CN,zh;q=0.9
+
+
+{}
+--------------------------------------------------------
+
+Response
+HTTP/1.1 200
+Date: Tue, 03 Mar 2026 10:17:31 GMT
+Content-Type: application/json; charset=utf-8
+Connection: keep-alive
+Vary: Accept-Encoding
+Vary: Accept-Encoding
+Content-Encoding: gzip
+X-Via-JSL: 2b547d9,-
+Set-Cookie: __jsluid_s=1641f17f0f32a9e1e4f4aee8755e451b; max-age=31536000; path=/; HttpOnly; SameSite=None; secure
+X-Cache: bypass
+Content-Length: 331
+
+{
+    "code": 1,
+    "data": {
+        "text": "立即购买",
+        "status": 1,
+        "list": [
+            {
+                "id": 56,
+                "inventory": 0,
+                "car_img": "https://fcscdn3.k4n.cc/upload/a11/png/2026228/2026S新.png",
+                "price": "4080.00",
+                "old_price": "9999.00",
+                "name": "S类套票",
+                "details": "",
+                "member_num": 2
+            },
+            {
+                "id": 57,
+                "inventory": 0,
+                "car_img": "https://fcscdn3.k4n.cc/upload/a11/png/2026227/2026A.png",
+                "price": "2810.00",
+                "old_price": "9999.00",
+                "name": "A类套票",
+                "details": "",
+                "member_num": 2
+            },
+            {
+                "id": 58,
+                "inventory": 0,
+                "car_img": "https://fcscdn3.k4n.cc/upload/a11/png/2026227/2026B.png",
+                "price": "2300.00",
+                "old_price": "9999.00",
+                "name": "B类套票",
+                "details": "",
+                "member_num": 2
+            },
+            {
+                "id": 59,
+                "inventory": 0,
+                "car_img": "https://fcscdn3.k4n.cc/upload/a11/png/2026227/2026C.png",
+                "price": "1920.00",
+                "old_price": "9999.00",
+                "name": "C类套票",
+                "details": "",
+                "member_num": 2
+            },
+            {
+                "id": 60,
+                "inventory": 0,
+                "car_img": "https://fcscdn3.k4n.cc/upload/a11/png/2026227/2026D.png",
+                "price": "1530.00",
+                "old_price": "9999.00",
+                "name": "D类套票",
+                "details": "",
+                "member_num": 2
+            },
+            {
+                "id": 61,
+                "inventory": 0,
+                "car_img": "https://fcscdn3.k4n.cc/upload/a11/png/2026227/2026E.png",
+                "price": "1280.00",
+                "old_price": "9999.00",
+                "name": "E类套票",
+                "details": "",
+                "member_num": 2
+            }
+        ]
+    },
+    "msg": "success"
+}

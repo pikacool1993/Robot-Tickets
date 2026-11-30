@@ -34,6 +34,8 @@ async function main() {
    else if(name.endsWith('/current-match')) {if(method==='PUT')Object.assign(match,req.postDataJSON());data=match}
    else if(name.endsWith('/business-device-templates'))data=statuses.slice(0,3).map((_,i)=>({device_type:['windows','android','ios'][i],revision:1,template:{user_agent:'example'}}))
    else if(name.endsWith('/business-config')){if(method==='PUT')device=req.postDataJSON().device_type;data={device_type:device,config_revision:1,revision:2,ready:true,template_revision:1}}
+   else if(name.endsWith('/feishu-config'))data={enabled:false}
+   else if(name.endsWith('/credential/view'))data={password:'current-password'}
    else if(name.endsWith('/credential/reset'))data={password:'temporary-password'}
    else if(name.endsWith('/status')){agent.status=req.postDataJSON().status;data={status:agent.status}}
    else if(name.endsWith('/terminals/i1/tasks')){
@@ -67,7 +69,23 @@ async function main() {
   await page.getByRole('button',{name:'详情',exact:true}).click()
   await page.waitForURL('**/admin/agents/a1')
   await page.getByRole('heading',{name:'登录安全'}).waitFor()
-  assert.equal(await page.getByRole('button',{name:'查看密码',exact:true}).count(),0)
+  const credentialCalls=()=>calls.filter(call=>call.name.includes('/credential/')).map(({name,method})=>[name,method])
+  const viewPassword=page.getByRole('button',{name:'查看密码',exact:true})
+  const viewConfirmation=page.getByRole('alertdialog')
+  await viewPassword.click()
+  await viewConfirmation.getByText('此次查看操作会记录在审计日志中。确定查看吗？').waitFor()
+  assert.deepEqual(credentialCalls(),[])
+  await viewConfirmation.getByRole('button',{name:'取消',exact:true}).click()
+  assert.deepEqual(credentialCalls(),[])
+  await viewPassword.click()
+  await viewConfirmation.getByRole('button',{name:'查看密码',exact:true}).click()
+  const currentPassword=page.getByRole('dialog',{name:'登录密码',exact:true})
+  await currentPassword.getByText('current-password',{exact:true}).waitFor()
+  assert.deepEqual(credentialCalls(),[['/api/admin/v1/agents/a1/credential/view','POST']])
+  await currentPassword.getByRole('button',{name:'复制密码',exact:true}).click()
+  await currentPassword.getByRole('button',{name:'已复制',exact:true}).waitFor()
+  await currentPassword.locator('button.full-width').filter({hasText:/^关闭$/}).click()
+  await page.getByText('current-password',{exact:true}).waitFor({state:'detached'})
   await shot('agent-basic')
   await page.getByRole('button',{name:'编辑资料',exact:true}).click()
   await page.getByLabel('代理商名称').fill('已编辑代理商')
@@ -155,9 +173,9 @@ async function main() {
   await page.getByRole('heading',{name:'代理商列表',exact:true}).waitFor()
   await shot('agents-list-mobile')
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-  assert.equal(calls.some(c=>c.name.includes('/credential/view')),false)
+  assert.deepEqual(credentialCalls(),[['/api/admin/v1/agents/a1/credential/view','POST'],['/api/admin/v1/agents/a1/credential/reset','POST']])
   assert.deepEqual(errors,[])
-  console.log('Agent UI: match, tools, edit/reset/copy/status/delete confirmation, device tab, 368 tasks, server pagination/filter/search, drawer, deep links, and mobile checks passed')
+  console.log('Agent UI: match, tools, edit/view/reset/copy/status/delete confirmation, device tab, 368 tasks, server pagination/filter/search, drawer, deep links, and mobile checks passed')
  } finally { if(browser)await browser.close();await new Promise(resolve=>server.close(resolve)) }
 }
 main().catch(e=>{console.error(e);process.exitCode=1})

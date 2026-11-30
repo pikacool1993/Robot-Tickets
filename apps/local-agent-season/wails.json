@@ -1,0 +1,11 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "RobotSeason",
+  "outputfilename": "RobotSeason",
+  "frontend:install": "pnpm install --frozen-lockfile",
+  "frontend:build": "pnpm build",
+  "frontend:dev:watcher": "pnpm dev",
+  "frontend:dev:serverUrl": "http://127.0.0.1:5173",
+  "author": {"name": "Robot"},
+  "info": {"companyName": "Robot", "productName": "Robot 套票客户端", "productVersion": "0.1.0", "copyright": "Robot"}
+}

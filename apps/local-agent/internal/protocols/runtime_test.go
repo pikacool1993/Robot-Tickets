@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"robot/apps/local-agent/internal/store"
+	"robot/apps/local-agent/internal/tasks"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -220,5 +221,55 @@ func TestProxyValidation(t *testing.T) {
 	_, e := ValidateProxy("http://user:secret%ZZ@host:2022")
 	if e == nil || fmt.Sprint(e) == "" {
 		t.Fatal("invalid escaping accepted")
+	}
+}
+
+func TestResetTaskBindingsDoesNotReuseOldAccount(t *testing.T) {
+	root := t.TempDir()
+	db, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	records, err := tasks.New(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := records.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := New(root, "reset-test", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.doc.Bindings[old.ID] = Binding{Protocol: "wechat", Account: Account{Ref: "old"}}
+	err = runtime.saveLocked()
+	runtime.mu.Unlock()
+	if err != nil {
+		runtime.Close()
+		t.Fatal(err)
+	}
+	err = runtime.ResetTaskBindings(records.ResetIDsWithSettings)
+	runtime.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err = tasks.New(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := records.Create()
+	if err != nil || next.ID != old.ID {
+		t.Fatalf("task ID was not reset: %+v, %v", next, err)
+	}
+	reopened, err := New(root, "reset-test", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if len(reopened.Bindings()) != 0 {
+		t.Fatal("old task binding survived reset")
 	}
 }

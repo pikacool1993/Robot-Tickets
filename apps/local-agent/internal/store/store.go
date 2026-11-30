@@ -159,3 +159,22 @@ func (s *Store) SaveLoginPreferences(protocol string, form []byte, remember bool
 	}
 	return tx.Commit()
 }
+
+// PutTogether commits related encrypted settings in one transaction.
+func (s *Store) PutTogether(values map[string][]byte) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for name, value := range values {
+		sealed, err := secure.Protect(value)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", name, sealed); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { api } from './api.ts'
+import DateTimeField from './DateTimeField.vue'
 const emit = defineEmits<{ close: []; unauthorized: [] }>()
 const draft = ref({ id: '', name: '', match_at: '', sale_at: '', enabled: false, revision: 0 })
 const loading = ref(false), loaded = ref(false), message = ref(''), error = ref('')
@@ -47,15 +48,16 @@ onUnmounted(() => { alive = false; previousFocus?.focus() })
 <template>
   <div class="overlay" @keydown="keydown"><section ref="panel" class="modal match-modal" role="dialog" aria-modal="true" aria-labelledby="match-title" tabindex="-1">
     <button class="close" aria-label="关闭当前比赛设置" :disabled="loading" @click="emit('close')">×</button>
-    <h2 id="match-title">配置当前比赛</h2><p>所有代理商共用此配置。</p>
+    <h2 id="match-title">配置当前比赛</h2><p>所有代理商共用此配置。时间统一为北京时间（UTC+8）。</p>
     <p v-if="loading && !loaded" role="status">正在读取…</p>
     <form @submit.prevent="save">
       <fieldset :disabled="loading || !loaded">
         <label>场次 ID<input v-model.trim="draft.id" inputmode="numeric" pattern="[0-9]+" maxlength="20" required /></label>
         <label>比赛名称<input v-model.trim="draft.name" maxlength="200" required /></label>
-        <label>比赛时间（北京时间）<input v-model="draft.match_at" type="datetime-local" step="1" required /></label>
-        <button type="button" class="secondary" @click="defaultSale">开售时间设为赛前两天 14:00</button>
-        <label>开售时间（北京时间）<input v-model="draft.sale_at" type="datetime-local" step="1" required /></label>
+        <DateTimeField v-model="draft.match_at" label="比赛时间" />
+        <DateTimeField v-model="draft.sale_at" label="开售时间" />
+        <button type="button" class="secondary sale-shortcut" :disabled="!draft.match_at" @click="defaultSale">开售设为赛前两天 14:00:00</button>
+        <div v-if="draft.match_at || draft.sale_at" class="time-summary" aria-live="polite"><div>比赛时间　{{ draft.match_at.replace('T', ' ') || '—' }}</div><div>开售时间　{{ draft.sale_at.replace('T', ' ') || '—' }}</div></div>
         <label class="enable"><input v-model="draft.enabled" type="checkbox" />启用当前比赛</label>
       </fieldset>
       <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="message" class="success" role="status">{{ message }}</p>
@@ -65,4 +67,5 @@ onUnmounted(() => { alive = false; previousFocus?.focus() })
 </template>
 <style scoped>
 .match-modal{width:min(560px,100%)}fieldset{border:0;padding:0;margin:0;min-width:0}.enable{display:flex;align-items:center;gap:8px}.enable input{width:auto;margin:0}p{line-height:1.6}
+.sale-shortcut{font-size:12px;color:#2563eb;background:#eaf1ff;border:0}.sale-shortcut:hover:not(:disabled){background:#dce9ff}.time-summary{display:grid;gap:5px;margin-top:16px;padding:12px;border-radius:6px;background:#f7f9fd;color:#718096;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 </style>

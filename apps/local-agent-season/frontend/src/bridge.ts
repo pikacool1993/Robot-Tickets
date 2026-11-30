@@ -1,0 +1,34 @@
+export interface State { configured: boolean; serverURL: string; instanceID: string; loggedIn: boolean; agentName: string; clientNumber: string; expiresAt: string; connection: string; notice: string; authProtocol: 'wechat' | 'yyb' | '' }
+export interface Form { username: string; password: string; client_number: string; remember: boolean; auth_protocol: 'wechat' | 'yyb' | ''; proxy?: string; confirmRestart?: boolean; resetTaskIDs?: boolean }
+export interface TaskLog { at: string; text: string; level?: string }
+export interface AddressForm { province: string; city: string; district: string; address: string; name: string; phone: string; region: string[] }
+export interface ShippingAddress { form: AddressForm }
+export interface Person { id: string; name: string; card: string; phone: string; self: boolean }
+export interface ProtocolStatus { kind: string; state: string; address: string; proxy: string; retries: number; message: string; affected: number[] }
+export interface AuthAttempt { id: string; taskID: number; protocol: string; image: string; status: string; message: string; expiresAt: string }
+export interface IPEntry { id:string; ip:string;port:number;user:string;expires:string;enabled:boolean;status:string;bound:number;testedAt:string;testMS:number;testResult:string }
+export interface IPPool { direct:boolean;includeDirect:boolean;threshold:number;cooldownSec:number;entries:IPEntry[] }
+export interface IPPoolView {pools:Record<string,IPPool>;bindings:Record<number,Record<string,{exit:string;failures:number}>>}
+export interface SeasonTier { id: number; name: string; price: string; member_num: number }
+export interface Task { id: number; tierNames?: string[]; viewerNames?: string[]; people?: Person[]; businessStatus: string; businessMessage: string; note: string; shippingAddress?: ShippingAddress; logs?: TaskLog[]; latest?: TaskLog; wechatNickname?: string; protocolAvatar?: string; protocolStatus?: string; paused?: boolean; authProtocol?: string }
+export interface AutoRefreshSettings { enabled: boolean; intervalMinutes: number }
+export interface FeishuStatus { enabled:boolean; configured:boolean; maskedWebhook:string; authExpired:boolean; syncedAt:string; syncError:string; lastResult:string; lastError:string; lastAt:string; pending:number; retryAt:string }
+export interface TaskView { autoRefresh: AutoRefreshSettings; catalog: { season: number; tiers: SeasonTier[] }; configError: string; tasks: Task[]; sale: { name: string; sale_at: string; enabled: boolean; now: string; status: string }; runs: Record<number, { status: string; tier?: { id: number; name: string; inventory: number } }> }
+export interface StartResult { started: number[]; skipped: Record<string, string> }
+interface Backend {
+ GetTaskPersonDetails(id: number, personID: string): Promise<Person>
+ SaveAutoRefreshSettings(settings: AutoRefreshSettings): Promise<void>; GetFeishuStatus(): Promise<FeishuStatus>; TestFeishu(): Promise<void>
+ RandomizeTaskIP(id: number): Promise<string>
+
+ GetState(): Promise<State>; GetRememberedForm(): Promise<Form>; Login(form: Form): Promise<void>; Logout(): Promise<void>; ImportConfig(): Promise<void>
+ GetTasks(): Promise<TaskView>; CreateTask(): Promise<Task>; DeleteTask(id: number): Promise<void>
+ SaveSeasonSelection(id: number, tiers: string[], names: string[]): Promise<void>; SaveTaskAddress(id: number, address: ShippingAddress | null): Promise<void>; SaveTaskNote(id: number, note: string): Promise<void>; CopyTaskLogs(id: number): Promise<void>
+ StartSeasonTasks(id: number): Promise<StartResult>; StopSeasonTasks(id: number): Promise<void>; RefreshSeasonSale(): Promise<void>
+ GetProtocolProxy(kind: string): Promise<string>; GetProtocolStatus(): Promise<ProtocolStatus>; ControlProtocol(action: string, confirmed: boolean): Promise<void>; BeginAuthorization(id: number): Promise<AuthAttempt>; GetAuthorization(id: number): Promise<AuthAttempt>; RefreshReferencePeople(id: number): Promise<void>
+ GetIPPools(): Promise<IPPoolView>; SaveIPPool(k: string, direct: boolean, include: boolean, threshold: number, cooldown: number): Promise<void>; ImportIPPool(k: string, raw: string): Promise<string[]>; UpdateIPPoolEntry(k: string, id: string, action: string, line: string): Promise<void>; TestIPProxy(k: string, id: string): Promise<void>
+}
+declare global { interface Window { go?: { main: { App: Backend } } } }
+export function backend(): Backend {
+ if (!window.go?.main?.App) throw new Error('请通过 Robot 套票客户端打开此界面')
+ return window.go.main.App
+}

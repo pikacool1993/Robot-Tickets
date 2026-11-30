@@ -1,0 +1,11 @@
+{
+  "season": 2026,
+  "tiers": [
+    { "id": 56, "name": "S类套票", "price": "4080.00", "member_num": 2 },
+    { "id": 57, "name": "A类套票", "price": "2810.00", "member_num": 2 },
+    { "id": 58, "name": "B类套票", "price": "2300.00", "member_num": 2 },
+    { "id": 59, "name": "C类套票", "price": "1920.00", "member_num": 2 },
+    { "id": 60, "name": "D类套票", "price": "1530.00", "member_num": 2 },
+    { "id": 61, "name": "E类套票", "price": "1280.00", "member_num": 2 }
+  ]
+}

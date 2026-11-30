@@ -615,3 +615,26 @@ func (m *Manager) taskLog(id int64, level, text string) {
 		m.OnTaskLog(id, level, text)
 	}
 }
+
+// ResetTaskBindings keeps protocol service configuration and signed-in accounts.
+func (m *Manager) ResetTaskBindings(commit func(map[string][]byte) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.doc
+	next.Bindings = map[int64]Binding{}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err = commit(map[string][]byte{"protocols.v1": data}); err != nil {
+		return err
+	}
+	m.doc = next
+	for _, attempt := range m.attempts {
+		if attempt.cancel != nil {
+			attempt.cancel()
+		}
+	}
+	clear(m.attempts)
+	return nil
+}

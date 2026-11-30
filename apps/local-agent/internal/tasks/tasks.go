@@ -279,14 +279,31 @@ func (s *Service) Create() (Task, error) {
 	return t, nil
 }
 func (s *Service) ResetIDs() error {
+	return s.ResetIDsWithSettings(nil)
+}
+
+func (s *Service) ResetIDsWithSettings(settings map[string][]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.clone()
 	next.Tasks = []Task{}
 	next.Business = nil
 	next.NextID = 1
-	return s.commit(next)
+	if settings == nil {
+		return s.commit(next)
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	settings["tasks.v1"] = data
+	if err = s.db.PutTogether(settings); err != nil {
+		return errors.New("无法保存任务编号和账号绑定")
+	}
+	s.doc = next
+	return nil
 }
+
 func (s *Service) SaveSeats(id int64, mode string, selected []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

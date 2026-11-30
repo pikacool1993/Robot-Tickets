@@ -266,7 +266,13 @@ func (s *Service) Login(f Form) error {
 		return errors.New("无法保存登录偏好，已取消本地登录，请检查文件夹写入权限后重试")
 	}
 	if f.ResetTaskIDs {
-		if err := s.tasks.ResetIDs(); err != nil {
+		reset := s.tasks.ResetIDs
+		if runtime, ok := s.protocols.(interface {
+			ResetTaskBindings(func(map[string][]byte) error) error
+		}); ok {
+			reset = func() error { return runtime.ResetTaskBindings(s.tasks.ResetIDsWithSettings) }
+		}
+		if err := reset(); err != nil {
 			cleanup, cancel := context.WithTimeout(s.ctx, 2*time.Second)
 			defer cancel()
 			_ = s.client.Call(cleanup, "POST", "/auth/logout", session.Token, struct{}{}, nil)

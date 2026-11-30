@@ -39,6 +39,8 @@ export const api = {
   agentFeishuConfig: (id: string) => request(`/agents/${id}/feishu-config`),
   saveAgentFeishuConfig: (id: string, data: unknown) => request(`/agents/${id}/feishu-config`, 'PUT', data),
   exportClientConfig,
+ seasonSale: () => request("/season-sale"),
+ saveSeasonSale: (data: unknown) => request("/season-sale", "PUT", data),
  currentMatch: () => request("/current-match"),
  saveCurrentMatch: (data: unknown) => request("/current-match", "PUT", data),
   businessTemplates: () => request('/business-device-templates'),

@@ -1,0 +1,166 @@
+Request
+POST https://fccdn5.k4n.cc/fc/wx_api/v1/GroupTicket/createGroupTicketOrder?lid2=255143&s_time=1772533584&s_sign=467059c412159d561698e15e64f96d32 HTTP/1.1
+Host: fccdn5.k4n.cc
+Connection: keep-alive
+Content-Length: 883
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjI1NTE0Mywib2lkIjoiY2IwZDRiYjA2ODNhZmVmMWFiOGNlMzE4ZjdkNTZlMzMiLCJsaWQiOjAsInNpZGUiOiJ3eF9hcGkiLCJhdWQiOiIiLCJleHAiOjE3NzI2MDQ0NTIsImlhdCI6MTc3MjUzMjQ1MiwiaXNzIjoiIiwianRpIjoiYTVjMTQyYzMyNmYxNjFjM2JjNmY4ODdjZDA4ZTU0NWMiLCJuYmYiOjE3NzI1MzI0NTIsInN1YiI6IiJ9.vzc_4Io57CjxZXdh36wE0SvZwyTIuZlpML7OS4gnNVI
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf254160e) XWEB/18055
+xweb_xhr: 1
+Content-Type: application/json;charset:utf-8;
+Accept: */*
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Mode: cors
+Sec-Fetch-Dest: empty
+Referer: https://servicewechat.com/wxffa42ecd6c0e693d/78/page-frame.html
+Accept-Encoding: gzip, deflate, br
+Accept-Language: zh-CN,zh;q=0.9
+
+{
+    "cid": "61",
+    "crew": [
+        {
+            "id": 255143,
+            "uid": 255143,
+            "realname": "王磊",
+            "real_card_id": "510***********3614",
+            "phone": "159****3664",
+            "is_self": true,
+            "real_card_id2": "510625199310123614",
+            "phone2": "15982903664",
+            "timestamp": 1772533396,
+            "signature": "812c8f50e98a124d60d9824ae903274e",
+            "disabled": true,
+            "disabled2": false,
+            "showText": "必选 王磊 510***********3614"
+        },
+        {
+            "id": 1368039,
+            "uid": 255143,
+            "realname": "王永田",
+            "real_card_id": "510***********3619",
+            "phone": "159****3664",
+            "is_self": false,
+            "real_card_id2": "510625197004243619",
+            "phone2": "15982903664",
+            "timestamp": 1772533396,
+            "signature": "7b9af618acd7e32b2ac144d8a54e8a78",
+            "disabled": false,
+            "disabled2": false,
+            "showText": "王永田 510***********3619"
+        }
+    ],
+    "form": {
+        "province": "四川省",
+        "city": "成都市",
+        "district": "新都区",
+        "address": "新都区龙湖听蓝湾2期",
+        "name": "王磊",
+        "phone": "15982903664",
+        "region": [
+            "四川省",
+            "成都市",
+            "新都区"
+        ]
+    }
+}
+
+--------------------------------------------------------
+
+Response
+HTTP/1.1 200
+Date: Tue, 03 Mar 2026 10:26:25 GMT
+Content-Type: application/json; charset=utf-8
+Connection: keep-alive
+Vary: Accept-Encoding
+Vary: Accept-Encoding
+Content-Encoding: gzip
+X-Via-JSL: 2b547d9,-
+Set-Cookie: __jsluid_s=16f96b4cb3d631012450be31deb4c737; max-age=31536000; path=/; HttpOnly; SameSite=None; secure
+X-Cache: bypass
+Content-Length: 87
+
+{"code":2,"data":"","msg":"库存不足 (error:41502)","interval":5}
+
+
+Request
+POST https://fccdn5.k4n.cc/fc/wx_api/v1/GroupTicket/createGroupTicketOrder?lid2=255143&s_time=1772533415&s_sign=1e0e5057ad850005ce6825785bc175ad HTTP/1.1
+Host: fccdn5.k4n.cc
+Connection: keep-alive
+Content-Length: 883
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjI1NTE0Mywib2lkIjoiY2IwZDRiYjA2ODNhZmVmMWFiOGNlMzE4ZjdkNTZlMzMiLCJsaWQiOjAsInNpZGUiOiJ3eF9hcGkiLCJhdWQiOiIiLCJleHAiOjE3NzI2MDQ0NTIsImlhdCI6MTc3MjUzMjQ1MiwiaXNzIjoiIiwianRpIjoiYTVjMTQyYzMyNmYxNjFjM2JjNmY4ODdjZDA4ZTU0NWMiLCJuYmYiOjE3NzI1MzI0NTIsInN1YiI6IiJ9.vzc_4Io57CjxZXdh36wE0SvZwyTIuZlpML7OS4gnNVI
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf254160e) XWEB/18055
+xweb_xhr: 1
+Content-Type: application/json;charset:utf-8;
+Accept: */*
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Mode: cors
+Sec-Fetch-Dest: empty
+Referer: https://servicewechat.com/wxffa42ecd6c0e693d/78/page-frame.html
+Accept-Encoding: gzip, deflate, br
+Accept-Language: zh-CN,zh;q=0.9
+
+{
+    "cid": "61",
+    "crew": [
+        {
+            "id": 255143,
+            "uid": 255143,
+            "realname": "王磊",
+            "real_card_id": "510***********3614",
+            "phone": "159****3664",
+            "is_self": true,
+            "real_card_id2": "510625199310123614",
+            "phone2": "15982903664",
+            "timestamp": 1772533396,
+            "signature": "812c8f50e98a124d60d9824ae903274e",
+            "disabled": true,
+            "disabled2": false,
+            "showText": "必选 王磊 510***********3614"
+        },
+        {
+            "id": 1368039,
+            "uid": 255143,
+            "realname": "王永田",
+            "real_card_id": "510***********3619",
+            "phone": "159****3664",
+            "is_self": false,
+            "real_card_id2": "510625197004243619",
+            "phone2": "15982903664",
+            "timestamp": 1772533396,
+            "signature": "7b9af618acd7e32b2ac144d8a54e8a78",
+            "disabled": false,
+            "disabled2": false,
+            "showText": "王永田 510***********3619"
+        }
+    ],
+    "form": {
+        "province": "四川省",
+        "city": "成都市",
+        "district": "新都区",
+        "address": "新都区龙湖听蓝湾2期",
+        "name": "王磊",
+        "phone": "15982903664",
+        "region": [
+            "四川省",
+            "成都市",
+            "新都区"
+        ]
+    }
+}
+
+--------------------------------------------------------
+
+Response
+HTTP/1.1 200
+Date: Tue, 03 Mar 2026 10:23:35 GMT
+Content-Type: application/json; charset=utf-8
+Connection: keep-alive
+Vary: Accept-Encoding
+Vary: Accept-Encoding
+Content-Encoding: gzip
+X-Via-JSL: b20b407,-
+Set-Cookie: __jsluid_s=3b2a92fd35809132949bb5a1ac24e331; max-age=31536000; path=/; HttpOnly; SameSite=None; secure
+X-Cache: bypass
+Content-Length: 76
+
+{"code":2,"msg":"创建订单失败！","interval":5}

@@ -28,3 +28,12 @@ protocol-services/yyb/resource/db/
 protocol-services/yyb/resource/avatars/
 protocol-services/yyb/resource/qr/
 protocol-services/yyb/resource/static/
+apps/local-agent-season/frontend/node_modules/
+apps/local-agent-season/frontend/dist/
+apps/local-agent-season/frontend/wailsjs/
+apps/local-agent-season/build/bin/
+apps/local-agent-season/build/inventory-preview/
+apps/local-agent-season/build/windows/*.syso
+apps/local-agent-season/*.syso
+apps/local-agent-season/data/
+apps/local-agent-season/internal/trust/assets/local.json
