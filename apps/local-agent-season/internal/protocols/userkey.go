@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"robot/apps/local-agent-season/internal/netdebug"
 	"robot/apps/local-agent-season/internal/userkey"
 	"time"
 )
@@ -17,6 +18,7 @@ func (m *Manager) keyBindingValid(id int64, expected Binding) bool {
 }
 
 func (m *Manager) UserEncryptionKey(ctx context.Context, id int64, expected Binding, appID string) (userkey.Material, error) {
+	ctx = netdebug.WithTask(ctx, id, func(message string) { m.taskLog(id, "debug", message) })
 	if !m.keyBindingValid(id, expected) {
 		return userkey.Material{}, errors.New("协议账号状态已变化")
 	}

@@ -11,7 +11,6 @@ import (
 
 	"robot/apps/local-agent-season/internal/business"
 	"robot/apps/local-agent-season/internal/feishunotify"
-	"robot/apps/local-agent-season/internal/ippool"
 	"robot/apps/local-agent-season/internal/tasks"
 )
 
@@ -96,12 +95,13 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 	orderOwner := seasonSyncOwner(s.state.ServerURL, s.session.Agent.ID, s.state.InstanceID)
 	address := task.ShippingAddress.Form
 	names := append([]string(nil), task.ViewerNames...)
-	s.saleRuns[id] = seasonRun{Status: "checking_members", Tier: &tier, request: ctx, cancel: cancel, infoLoaded: true}
+	previous := s.saleRuns[id]
+	s.saleRuns[id] = seasonRun{Status: "checking_members", Tier: &tier, request: ctx, cancel: cancel, infoLoaded: true, orderTarget: previous.orderTarget, orderTargetSet: previous.orderTargetSet}
 	s.businessWG.Add(1)
 	go func() {
 		defer s.businessWG.Done()
 		defer cancel()
-		lookup, done := context.WithTimeout(ippool.WithTask(ctx, id), 15*time.Second)
+		lookup, done := context.WithTimeout(s.taskNetworkContext(ctx, id), 15*time.Second)
 		candidates, err := s.businessClient.SeasonMembers(lookup, cfg, session, tier.ID)
 		lookupErr := lookup.Err()
 		done()
@@ -138,23 +138,62 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 			s.mu.Unlock()
 			return
 		}
+		run := s.saleRuns[id]
+		run.Status = "waiting_order"
+		run.Tier = &tier
+		s.saleRuns[id] = run
+		target := run.orderTarget
+		s.mu.Unlock()
+
+		if !target.IsZero() {
+			if delay := time.Until(target); delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}
+
+		s.mu.Lock()
+		if s.saleRuns[id].request != ctx || s.requireTaskSession() != nil {
+			s.mu.Unlock()
+			return
+		}
+		if s.seasonSaleAtLocked(time.Now()).Status != "open" {
+			s.saleRuns[id] = seasonRun{Status: "waiting"}
+			s.mu.Unlock()
+			return
+		}
+		current, ok = s.protocols.Bindings()[id]
+		if !ok || !sameBinding(current, binding) || current.Paused || current.Status != "alive" {
+			s.finishSeasonStockLocked(id, seasonRun{Status: "stock_error", Tier: &tier}, "微信账号状态已变化，请刷新任务")
+			s.mu.Unlock()
+			return
+		}
 		if s.seasonSubmitting == nil {
 			s.seasonSubmitting = map[int64]bool{}
 		}
 		s.seasonSubmitting[id] = true
 		at := s.seasonSaleAtLocked(time.Now()).Now
-		s.saleRuns[id] = seasonRun{Status: "submitting_order", Tier: &tier, request: ctx, infoLoaded: true}
+		run = s.saleRuns[id]
+		run.Status = "submitting_order"
+		run.Tier = &tier
+		run.infoLoaded = true
+		s.saleRuns[id] = run
 		s.mu.Unlock()
 
 		// A stop request prevents another round. The submitted request can still return an order ID.
-		submit, stop := context.WithTimeout(ippool.WithTask(context.WithoutCancel(ctx), id), 15*time.Second)
+		submit, stop := context.WithTimeout(s.taskNetworkContext(context.WithoutCancel(ctx), id), 15*time.Second)
 		result, err := s.businessClient.CreateSeasonOrder(submit, cfg, session, tier.ID, members, business.SeasonOrderAddress(address), at)
 		stop()
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.seasonSubmitting, id)
-		run := s.saleRuns[id]
+		run = s.saleRuns[id]
 		if err == nil && result.ID != "" {
 			record := SeasonOrder{ID: result.ID, TaskID: id, SaleName: sale.Name, TierName: tier.Name, ViewerNames: names, CreatedAt: at}
 			raw, saveErr := json.Marshal(record)

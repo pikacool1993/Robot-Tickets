@@ -40,34 +40,21 @@ type Log struct {
 	At    string `json:"at"`
 	Text  string `json:"text"`
 }
-type AddressForm struct {
-	Province string   `json:"province"`
-	City     string   `json:"city"`
-	District string   `json:"district"`
-	Address  string   `json:"address"`
-	Name     string   `json:"name"`
-	Phone    string   `json:"phone"`
-	Region   []string `json:"region"`
-}
-type ShippingAddress struct {
-	Form AddressForm `json:"form"`
-}
 type Task struct {
-	ImportNames     []string         `json:"importNames,omitempty"`
-	ImportCount     int              `json:"importCount,omitempty"`
-	ImportIssue     string           `json:"importIssue,omitempty"`
-	AllowCross      bool             `json:"allowCross"`
-	RelaxSeats      bool             `json:"relaxSeats,omitempty"`
-	RelaxAfterSec   int64            `json:"relaxAfterSec,omitempty"`
-	BusinessStatus  string           `json:"businessStatus"`
-	BusinessMessage string           `json:"businessMessage"`
-	People          []PersonView     `json:"people"`
-	PeopleSelected  []string         `json:"peopleSelected"`
-	SpectatorNames  []string         `json:"spectatorNames"`
-	PeopleUsable    bool             `json:"peopleUsable"`
-	PeopleComplete  bool             `json:"peopleComplete"`
-	Note            string           `json:"note"`
-	ShippingAddress *ShippingAddress `json:"shippingAddress,omitempty"`
+	ImportNames     []string     `json:"importNames,omitempty"`
+	ImportCount     int          `json:"importCount,omitempty"`
+	ImportIssue     string       `json:"importIssue,omitempty"`
+	AllowCross      bool         `json:"allowCross"`
+	RelaxSeats      bool         `json:"relaxSeats,omitempty"`
+	RelaxAfterSec   int64        `json:"relaxAfterSec,omitempty"`
+	BusinessStatus  string       `json:"businessStatus"`
+	BusinessMessage string       `json:"businessMessage"`
+	People          []PersonView `json:"people"`
+	PeopleSelected  []string     `json:"peopleSelected"`
+	SpectatorNames  []string     `json:"spectatorNames"`
+	PeopleUsable    bool         `json:"peopleUsable"`
+	PeopleComplete  bool         `json:"peopleComplete"`
+	Note            string       `json:"note"`
 
 	WechatNickname string   `json:"wechatNickname,omitempty"`
 	ProtocolAvatar string   `json:"protocolAvatar,omitempty"`
@@ -135,6 +122,7 @@ func New(root string, db *store.Store) (*Service, error) {
 			}
 		}
 	}
+	legacyAddressData := bytes.Contains(data, []byte(`"shippingAddress"`))
 	file, err := os.Open(filepath.Join(root, "config", "seat-catalog.json"))
 	if err != nil {
 		s.configError = "座位目录无法读取，请检查 config/seat-catalog.json 后重启客户端"
@@ -153,7 +141,8 @@ func New(root string, db *store.Store) (*Service, error) {
 	}
 	s.catalog = c
 	s.fingerprint = fp
-	if s.doc.Fingerprint != fp {
+	catalogChanged := s.doc.Fingerprint != fp
+	if catalogChanged {
 		next := s.clone()
 		if next.Fingerprint != "" {
 			for i := range next.Tasks {
@@ -164,6 +153,10 @@ func New(root string, db *store.Store) (*Service, error) {
 		}
 		next.Fingerprint = fp
 		if err = s.commit(next); err != nil {
+			return nil, err
+		}
+	} else if legacyAddressData {
+		if err = s.commit(s.clone()); err != nil {
 			return nil, err
 		}
 	}
@@ -213,11 +206,6 @@ func (s *Service) clone() document {
 	next.Business = cloneBusiness(s.doc.Business)
 	next.Tasks = append([]Task{}, s.doc.Tasks...)
 	for i := range next.Tasks {
-		if a := next.Tasks[i].ShippingAddress; a != nil {
-			copy := *a
-			copy.Form.Region = append([]string{}, a.Form.Region...)
-			next.Tasks[i].ShippingAddress = &copy
-		}
 		if l := next.Tasks[i].Latest; l != nil {
 			copy := *l
 			next.Tasks[i].Latest = &copy
@@ -446,7 +434,7 @@ func (s *Service) AppendLogAt(id int64, level, text string, at time.Time) error 
 	return errors.New("任务不存在")
 }
 
-// Notes and addresses are committed together with their non-sensitive operation log.
+// Notes are committed together with their non-sensitive operation log.
 func (s *Service) SaveNote(id int64, note string) error {
 	note = strings.TrimSpace(note)
 	if len([]rune(note)) > 500 {
@@ -467,57 +455,6 @@ func (s *Service) SaveNote(id int64, note string) error {
 	}
 	return errors.New("任务不存在")
 }
-func (s *Service) SaveAddress(id int64, address *ShippingAddress) error {
-	if address != nil {
-		copy := *address
-		f := &copy.Form
-		f.Province = strings.TrimSpace(f.Province)
-		f.City = strings.TrimSpace(f.City)
-		f.District = strings.TrimSpace(f.District)
-		f.Address = strings.TrimSpace(f.Address)
-		f.Name = strings.TrimSpace(f.Name)
-		f.Phone = strings.TrimSpace(f.Phone)
-		for _, v := range []string{f.Province, f.City, f.District, f.Name} {
-			if v == "" || len([]rune(v)) > 50 {
-				return errors.New("请填写完整的省、市、区县及收货人，单项不超过 50 字")
-			}
-		}
-		if f.Address == "" || len([]rune(f.Address)) > 200 {
-			return errors.New("请填写详细地址，最多 200 字")
-		}
-		if len(f.Phone) != 11 || f.Phone[0] != '1' {
-			return errors.New("请填写有效的 11 位手机号")
-		}
-		for _, c := range f.Phone {
-			if c < '0' || c > '9' {
-				return errors.New("手机号只能包含数字")
-			}
-		}
-		f.Region = []string{f.Province, f.City, f.District}
-		address = &copy
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := s.clone()
-	for i := range next.Tasks {
-		if next.Tasks[i].ID == id {
-			before, _ := json.Marshal(next.Tasks[i].ShippingAddress)
-			after, _ := json.Marshal(address)
-			if bytes.Equal(before, after) {
-				return nil
-			}
-			next.Tasks[i].ShippingAddress = address
-			text := "收货地址已更新"
-			if address == nil {
-				text = "收货地址已清除"
-			}
-			addLog(&next.Tasks[i], "success", text)
-			return s.commit(next)
-		}
-	}
-	return errors.New("任务不存在")
-}
-
 func (s *Service) SaveCross(id int64, value bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

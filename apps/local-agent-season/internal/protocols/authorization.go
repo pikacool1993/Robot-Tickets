@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"time"
+
+	"robot/apps/local-agent-season/internal/netdebug"
 )
 
 func terminal(status string) bool {
@@ -81,6 +83,9 @@ func (m *Manager) updateAttempt(a *Attempt, status, message string) bool {
 func (m *Manager) authorize(ctx context.Context, a *Attempt) {
 	defer m.wg.Done()
 	defer a.cancel()
+	ctx = netdebug.WithTask(ctx, a.TaskID, func(message string) {
+		m.taskLog(a.TaskID, "debug", message)
+	})
 	// Every task owns an interface and an explicit account reference; adapters hold no current-account state.
 	var protocol Protocol = adapt(m.client(a.Protocol))
 	s, e := protocol.Begin(ctx)
@@ -181,7 +186,7 @@ func (m *Manager) checkAccounts(ctx context.Context, k string) {
 	bindings := m.Bindings()
 	results := map[string]string{}
 	var p Protocol = adapt(m.client(k))
-	for _, b := range bindings {
+	for id, b := range bindings {
 		if b.Protocol != k {
 			continue
 		}
@@ -193,7 +198,8 @@ func (m *Manager) checkAccounts(ctx context.Context, k string) {
 		}
 		lock := m.accountLock(k, b.Account.Ref)
 		lock.Lock()
-		state, e := p.Maintain(ctx, b.Account)
+		taskCtx := netdebug.WithTask(ctx, id, func(message string) { m.taskLog(id, "debug", message) })
+		state, e := p.Maintain(taskCtx, b.Account)
 		lock.Unlock()
 		if e != nil {
 			state = "unknown"

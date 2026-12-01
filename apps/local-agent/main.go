@@ -70,7 +70,7 @@ func (a *App) GetAuthorization(id int64) (protocols.Attempt, error) {
 	return a.service.Authorization(id)
 }
 func (a *App) ImportConfig() error {
-	path, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: "选择客户端通信配置", Filters: []wruntime.FileFilter{{DisplayName: "Robot 配置文件 (*.cfg)", Pattern: "*.cfg"}}})
+	path, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: "选择客户端通信配置", Filters: []wruntime.FileFilter{{DisplayName: "看个球配置文件 (*.cfg)", Pattern: "*.cfg"}}})
 	if err != nil {
 		return fmt.Errorf("无法打开文件选择窗口")
 	}
@@ -93,7 +93,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Unlock()
 	// Return to the Windows message loop before opening a native dialog.
 	go func() {
-		answer, err := wruntime.MessageDialog(ctx, wruntime.MessageDialogOptions{Type: wruntime.QuestionDialog, Title: "退出 Robot", Message: "确定退出程序吗？客户端登录、扫码等待和账号维护将结束；已启动的微信或 YYB 协议服务继续在后台运行。", Buttons: []string{"Yes", "No"}, DefaultButton: "Yes", CancelButton: "No"})
+		answer, err := wruntime.MessageDialog(ctx, wruntime.MessageDialogOptions{Type: wruntime.QuestionDialog, Title: "退出看个球", Message: "确定退出程序吗？客户端登录、扫码等待和账号维护将结束；已启动的微信或 YYB 协议服务继续在后台运行。", Buttons: []string{"Yes", "No"}, DefaultButton: "Yes", CancelButton: "No"})
 		a.mu.Lock()
 		a.closing = false
 		a.allowClose = err == nil && answer == "Yes"
@@ -107,7 +107,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 func fatal(message string) {
 	text, _ := win.UTF16PtrFromString(message)
-	title, _ := win.UTF16PtrFromString("Robot 启动失败")
+	title, _ := win.UTF16PtrFromString("看个球启动失败")
 	win.MessageBox(0, text, title, 0x10)
 	os.Exit(1)
 }
@@ -167,7 +167,7 @@ func main() {
 	}
 	app := &App{service: service}
 	lockID := fmt.Sprintf("robot-agent-%x", sha256.Sum256([]byte(strings.ToLower(root))))
-	err = wails.Run(&options.App{Title: "Robot · 本地客户端", Width: 1600, Height: 960, MinWidth: 1280, MinHeight: 720, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
+	err = wails.Run(&options.App{Title: "看个球 · 本地客户端", Width: 1600, Height: 960, MinWidth: 1280, MinHeight: 720, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
 	if err != nil {
 		logger.Error("desktop runtime failed")
 		fatal("桌面窗口启动失败，请检查 WebView2 是否正确安装")
@@ -197,9 +197,6 @@ func (a *App) CopyTaskLogs(id int64) error {
 }
 
 func (a *App) SaveTaskNote(id int64, note string) error { return a.service.SaveTaskNote(id, note) }
-func (a *App) SaveTaskAddress(id int64, address *tasks.ShippingAddress) error {
-	return a.service.SaveTaskAddress(id, address)
-}
 
 func (a *App) RefreshTaskPeople(id int64, login bool) error {
 	return a.service.RefreshTaskPeople(id, login)

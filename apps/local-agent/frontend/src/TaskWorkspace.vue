@@ -8,7 +8,7 @@ import IPPoolPanel from './IPPoolPanel.vue'
 import type { InventoryView, OrderDisplay } from './bridge'
 import ScanAuthorization from './ScanAuthorization.vue'
 import { confirmDialog } from './dialogKeyboard'
-import { backend, type State, type Person, type Task, type TaskView, type ProtocolStatus, type AuthAttempt, type AddressForm } from './bridge'
+import { backend, type State, type Person, type Task, type TaskView, type ProtocolStatus, type AuthAttempt } from './bridge'
 const inventoryView = ref<InventoryView | null>(null)
 const csvImportDialog = ref<InstanceType<typeof TaskCSVImport>|null>(null)
 const historyOrders = ref<OrderDisplay[]>([])
@@ -197,11 +197,10 @@ async function beginAuth() {
   try { const result = await backend().BeginAuthorization(id); if (modal.value === 'auth' && activeID.value === id) attempt.value = result }
   catch (e) { saveError.value = failure(e) } finally { saving.value = false }
 }
-const modal = ref<'note' | 'address' | 'logs' | 'seat' | 'people' | 'auth' | 'reauth' | 'delete' | null>(null), activeID = ref<number | null>(null)
+const modal = ref<'note' | 'logs' | 'seat' | 'people' | 'auth' | 'reauth' | 'delete' | null>(null), activeID = ref<number | null>(null)
 const dialog = ref<HTMLDialogElement | null>(null)
 const draft = ref<{ mode: 'tier' | 'area'; selected: string[] }>({ mode: 'tier', selected: [] })
-const emptyAddress = (): AddressForm => ({ province: '', city: '', district: '', address: '', name: '', phone: '', region: [] })
-const noteDraft = ref(''), addressDraft = ref<AddressForm>(emptyAddress())
+const noteDraft = ref('')
 const noteLength = computed(() => [...noteDraft.value].length)
 const personDetails = ref<Record<string, Person>>({})
 const personLoading = ref<string[]>([])
@@ -243,13 +242,12 @@ async function togglePerson(id: string, checked: boolean) {
  try {await backend().SaveTaskPeople(task.id, ids); await load()}
  catch(e){saveError.value=failure(e)} finally {saving.value=false}
 }
-async function saveDetails(clear = false) {
+async function saveDetails() {
   if (activeID.value === null || saving.value) return
-  const id = activeID.value, kind = modal.value
+  const id = activeID.value
   saving.value = true; saveError.value = ''
   try {
-    if (kind === 'note') await backend().SaveTaskNote(id, noteDraft.value)
-    else await backend().SaveTaskAddress(id, clear ? null : { form: { ...addressDraft.value, region: [addressDraft.value.province, addressDraft.value.city, addressDraft.value.district] } })
+    await backend().SaveTaskNote(id, noteDraft.value)
     await load(); saving.value = false; close()
   } catch (e) { saveError.value = failure(e) } finally { saving.value = false }
 }
@@ -387,7 +385,6 @@ async function open(t: Task, kind: NonNullable<typeof modal.value>) {
   crossError.value = ''; copyNotice.value = ''; newLogs.value = false; logAtTop.value = true; activeID.value = t.id; modal.value = kind; saveError.value = ''; tip.value = null
   draft.value = { mode: t.mode, selected: [...t.selected] }
   noteDraft.value = t.note || ''
-  addressDraft.value = t.shippingAddress ? { ...t.shippingAddress.form, region: [...t.shippingAddress.form.region] } : emptyAddress()
   await nextTick(); dialog.value?.showModal()
   if (running(t.id) && ['seat','people','delete'].includes(kind)) { error.value='请先停止任务，再修改执行配置'; return }
   if (kind === 'auth') await beginAuth()
@@ -401,7 +398,7 @@ function confirmTaskDialog() {
   if (saving.value || crossSaving.value) return
   if (modal.value === 'reauth') { void confirmReauthorization(); return }
   if (modal.value === 'delete') { void deleteTask(); return }
-  if (modal.value === 'note' || modal.value === 'address') return
+  if (modal.value === 'note') return
   close()
 }
 function close(discard = false) {
@@ -532,7 +529,6 @@ async function deleteTask() {
             <button :disabled="!!bulkAction || refreshingTasks.includes(task.id) || task.businessStatus === 'loading' || task.protocolStatus !== 'alive'" :title="task.paused ? '恢复业务维护并刷新观演人' : '重新登录业务并刷新观演人'" @click="refreshTask(task)">{{ refreshingTasks.includes(task.id) || task.businessStatus === 'loading' ? '刷新中…' : '刷新' }}</button>
             <button :disabled="!!bulkAction || task.businessStatus === 'loading'" @click="open(task, 'auth')">{{ task.protocolStatus ? '重新授权' : '开始授权' }}</button>
             <button :disabled="ipBusy" :title="ipLabel(task.id)" @click="randomizeIP(task.id)">切换 IP</button>
-            <button :title="task.shippingAddress ? '收货地址已配置' : '收货地址未配置'" @click="open(task, 'address')">收货地址</button>
             <button :disabled="!!bulkAction || running(task.id)" class="tw-operation-delete" @click="open(task, 'delete')">删除</button>
             <button v-if="inventoryView?.debugMode && inventoryView.simulation.enabled" :disabled="!!bulkAction || running(task.id) || !task.peopleSelected?.length" title="本地模拟库存、下单和订单售后，不访问官方接口" @click="runSimulation(task)">模拟验收</button>
           </div>
@@ -577,27 +573,15 @@ async function deleteTask() {
       </div>
     </section>
     <div v-if="tip" role="tooltip" class="tw-tooltip" :style="{ left: `${tip.left}px`, top: `${tip.top}px` }">{{ tip.text }}</div>
-    <dialog ref="dialog" class="tw-dialog" :class="{ wide: modal === 'seat' || modal === 'logs', 'tw-log-dialog': modal === 'logs', 'tw-scan-dialog': modal === 'auth' }" aria-labelledby="tw-dialog-title" @cancel.prevent="close()" @keydown="!['auth', 'note', 'address', 'people', 'recover'].includes(modal || '') && confirmDialog($event, confirmTaskDialog)">
+    <dialog ref="dialog" class="tw-dialog" :class="{ wide: modal === 'seat' || modal === 'logs', 'tw-log-dialog': modal === 'logs', 'tw-scan-dialog': modal === 'auth' }" aria-labelledby="tw-dialog-title" @cancel.prevent="close()" @keydown="!['auth', 'note', 'people', 'recover'].includes(modal || '') && confirmDialog($event, confirmTaskDialog)">
       <template v-if="modal && active">
-      <div class="tw-dialog-head"><div><h2 id="tw-dialog-title">{{ modal === 'note' ? '任务备注' : modal === 'address' ? '收货地址' : modal === 'logs' ? '操作日志' : modal === 'seat' ? '座位要求' : modal === 'people' ? '观演人' : modal === 'delete' ? '删除任务' : modal === 'reauth' ? '确认重新授权' : '授权账号' }}</h2><p>编号 {{ active.id }}<template v-if="modal === 'logs'"> · {{ logEntries.length }} / 500 条</template><template v-if="modal === 'seat'"> · {{ view.catalog.stadium }}</template></p></div><button class="tw-close" aria-label="关闭弹窗" :disabled="saving || crossSaving || (modal === 'seat' && !!saveError)" @click="close()">×</button></div>
+      <div class="tw-dialog-head"><div><h2 id="tw-dialog-title">{{ modal === 'note' ? '任务备注' : modal === 'logs' ? '操作日志' : modal === 'seat' ? '座位要求' : modal === 'people' ? '观演人' : modal === 'delete' ? '删除任务' : modal === 'reauth' ? '确认重新授权' : '授权账号' }}</h2><p>编号 {{ active.id }}<template v-if="modal === 'logs'"> · {{ logEntries.length }} / 500 条</template><template v-if="modal === 'seat'"> · {{ view.catalog.stadium }}</template></p></div><button class="tw-close" aria-label="关闭弹窗" :disabled="saving || crossSaving || (modal === 'seat' && !!saveError)" @click="close()">×</button></div>
         <div class="tw-dialog-content">
-          <form v-if="modal === 'note' || modal === 'address'" id="task-details-form" @submit.prevent="saveDetails()">
+          <form v-if="modal === 'note'" id="task-details-form" @submit.prevent="saveDetails()">
             <fieldset :disabled="saving" class="tw-details-form">
               <template v-if="modal === 'note'">
                 <textarea id="task-note" aria-label="任务备注" v-model="noteDraft" rows="6" placeholder="填写本任务的备注或特殊说明" :aria-invalid="noteLength > 500" autofocus></textarea>
                 <p class="tw-note-count" :class="{ 'tw-over-limit': noteLength > 500 }">{{ noteLength }} / 500 字</p>
-              </template>
-              <template v-else>
-                <div class="tw-address-grid">
-                  <label>收货人<input v-model="addressDraft.name" required maxlength="50" autocomplete="shipping name"/></label>
-                  <label>手机号<input v-model="addressDraft.phone" required type="tel" inputmode="numeric" pattern="1[0-9]{10}" maxlength="11" autocomplete="shipping tel"/></label>
-                </div>
-                <div class="tw-address-grid tw-regions">
-                  <label>省份<input v-model="addressDraft.province" required maxlength="50" autocomplete="shipping address-level1"/></label>
-                  <label>城市<input v-model="addressDraft.city" required maxlength="50" autocomplete="shipping address-level2"/></label>
-                  <label>区／县<input v-model="addressDraft.district" required maxlength="50" autocomplete="shipping address-level3"/></label>
-                </div>
-                <label>详细地址<textarea v-model="addressDraft.address" required maxlength="200" rows="3" autocomplete="shipping street-address" placeholder="街道、小区、楼栋和房间号"></textarea></label>
               </template>
             </fieldset>
           </form>
@@ -647,7 +631,7 @@ async function deleteTask() {
           <template v-else-if="modal === 'reauth'"><p>任务 {{ state.clientNumber }}-{{ active.id }} 已登录协议账号{{ active.wechatNickname ? `「${active.wechatNickname}」` : '' }}，确认重新扫码授权吗？</p><p class="tw-note">新授权成功后才会替换绑定；取消、过期或失败时保留原绑定，原账号是否可用单独检查。</p></template>
           <template v-else-if="modal === 'delete'"><p class="tw-delete-note">确认删除 {{ active.id }}？此任务的配置和本地授权信息将被清除，删除不可恢复，编号不再使用。协议支持时尝试退出账号。</p></template>
         </div>
-        <div class="tw-dialog-footer"><span role="status" aria-live="polite">{{ saving || crossSaving ? '正在保存…' : saveError ? '操作失败，请查看提示' : modal === 'seat' ? '修改自动保存' : '' }}</span><div><template v-if="modal === 'note' || modal === 'address'"><button v-if="modal === 'address' && active.shippingAddress" :disabled="saving" @click="saveDetails(true)">清除地址</button><button :disabled="saving" @click="close()">取消</button><button type="submit" form="task-details-form" class="tw-primary" :disabled="saving || (modal === 'note' && noteLength > 500)">{{ saving ? '正在保存…' : '保存' }}</button></template><template v-else-if="modal === 'delete'"><button :disabled="saving" @click="close()">取消</button><button class="tw-danger" :disabled="saving" @click="deleteTask">确认删除</button></template><template v-else-if="modal === 'reauth'"><button :disabled="saving" @click="close()">取消</button><button class="tw-primary" :disabled="saving" @click="confirmReauthorization">确认重新授权</button></template><button v-else class="tw-primary" :disabled="saving || crossSaving || (modal === 'seat' && !!saveError)" @click="close()">{{ modal === 'seat' ? '完成' : '关闭' }}</button></div></div>
+        <div class="tw-dialog-footer"><span role="status" aria-live="polite">{{ saving || crossSaving ? '正在保存…' : saveError ? '操作失败，请查看提示' : modal === 'seat' ? '修改自动保存' : '' }}</span><div><template v-if="modal === 'note'"><button :disabled="saving" @click="close()">取消</button><button type="submit" form="task-details-form" class="tw-primary" :disabled="saving || noteLength > 500">{{ saving ? '正在保存…' : '保存' }}</button></template><template v-else-if="modal === 'delete'"><button :disabled="saving" @click="close()">取消</button><button class="tw-danger" :disabled="saving" @click="deleteTask">确认删除</button></template><template v-else-if="modal === 'reauth'"><button :disabled="saving" @click="close()">取消</button><button class="tw-primary" :disabled="saving" @click="confirmReauthorization">确认重新授权</button></template><button v-else class="tw-primary" :disabled="saving || crossSaving || (modal === 'seat' && !!saveError)" @click="close()">{{ modal === 'seat' ? '完成' : '关闭' }}</button></div></div>
       </template>
     </dialog>
     <dialog ref="controlDialog" class="tw-dialog" aria-labelledby="service-confirm" @keydown="confirmDialog($event, controlService)" @cancel.prevent="!protocolBusy && controlDialog?.close()">
@@ -699,8 +683,8 @@ async function deleteTask() {
 @media(pointer:coarse){.tw button,.tw label.tw-choice,.tw-group-heading{min-height:44px}.tw input,.tw select{font-size:16px}.tw button.tw-delete{min-width:44px;justify-self:end}}
 .tw-history{max-height:48vh;overflow:auto;overflow-anchor:none}.tw-history-entry{padding:12px 0;border-bottom:1px solid var(--line)}.tw-history-entry>div{display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted)}.tw-history-entry p{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}.tw-log-level.success{color:var(--active)}.tw-log-level.warning,.tw-log-level.error{color:var(--app-warning)}.tw-copy{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;font-size:12px}.tw-new-logs{margin-bottom:8px}.tw-log-dialog .tw-dialog-content{min-height:0}.tw button.tw-log{min-height:0;min-width:0}
 
-.tw button.tw-address-status{font-size:11px;padding:1px 0;min-height:0;max-width:100%;white-space:nowrap;color:var(--muted)}.tw button.tw-address-status.configured{color:var(--active)}.tw-note-summary .tw-value{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;overflow-wrap:anywhere;line-height:18px}.tw-details-form{border:0;margin:0;padding:0;min-width:0}.tw-details-form label{display:block;font-size:12px;color:var(--muted)}.tw-details-form input,.tw-details-form textarea{box-sizing:border-box;display:block;width:100%;margin:6px 0 14px;padding:9px 10px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:6px;font:inherit;line-height:1.6}.tw-details-form textarea{resize:vertical;max-height:30vh}.tw-address-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tw-regions{grid-template-columns:1fr 1fr 1fr}.tw-note-count{text-align:right;font-size:12px;color:var(--muted)}.tw-over-limit{color:var(--app-warning)}
-@media(max-width:480px){.tw-address-grid{grid-template-columns:1fr}.tw-details-form input{margin-bottom:9px}.tw-details-form input,.tw-details-form textarea{font-size:16px}}
+.tw-note-summary .tw-value{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;overflow-wrap:anywhere;line-height:18px}.tw-details-form{border:0;margin:0;padding:0;min-width:0}.tw-details-form label{display:block;font-size:12px;color:var(--muted)}.tw-details-form input,.tw-details-form textarea{box-sizing:border-box;display:block;width:100%;margin:6px 0 14px;padding:9px 10px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:6px;font:inherit;line-height:1.6}.tw-details-form textarea{resize:vertical;max-height:30vh}.tw-note-count{text-align:right;font-size:12px;color:var(--muted)}.tw-over-limit{color:var(--app-warning)}
+@media(max-width:480px){.tw-details-form input{margin-bottom:9px}.tw-details-form input,.tw-details-form textarea{font-size:16px}}
 
 /* Three columns of visible actions (up to nine), with a prominent centered task number. */
 .tw-columns,.tw-task{grid-template-columns:64px minmax(225px,1.25fr) minmax(145px,1fr) minmax(120px,.85fr) 244px;column-gap:16px}

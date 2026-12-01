@@ -41,7 +41,7 @@ func (a *wechatAdapter) Begin(ctx context.Context) (Scan, error) {
 		UUID     string
 		QrBase64 string
 	}
-	err := a.call(ctx, "POST", "/api/Login/LoginGetQRCar", map[string]any{"DeviceID": "", "DeviceName": "Robot", "LoginType": "", "Proxy": p}, &d)
+	err := a.call(ctx, "POST", "/api/Login/LoginGetQRCar", map[string]any{"DeviceID": "", "DeviceName": "看个球", "LoginType": "", "Proxy": p}, &d)
 	return Scan{ID: d.UUID, Image: d.QrBase64, Status: "pending"}, err
 }
 func (a *wechatAdapter) Poll(ctx context.Context, id string) (Scan, error) {

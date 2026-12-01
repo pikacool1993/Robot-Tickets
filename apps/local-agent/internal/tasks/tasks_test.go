@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -230,7 +231,7 @@ func TestLogWriteFailureDoesNotChangeMemory(t *testing.T) {
 	}
 }
 
-func TestTaskNoteAndShippingAddress(t *testing.T) {
+func TestTaskNote(t *testing.T) {
 	root := t.TempDir()
 	writeCatalog(t, root, fixture())
 	db, err := store.Open(filepath.Join(root, "data"))
@@ -252,44 +253,19 @@ func TestTaskNoteAndShippingAddress(t *testing.T) {
 	if err = service.SaveNote(task.ID, strings.Repeat("字", 501)); err == nil {
 		t.Fatal("accepted oversized note")
 	}
-	address := &ShippingAddress{Form: AddressForm{Province: "四川省", City: "成都市", District: "测试区", Address: "测试街道 1 号", Name: "测试收件人", Phone: "13800000000", Region: []string{"错误区域"}}}
-	if err = service.SaveAddress(task.ID, address); err != nil {
-		t.Fatal(err)
-	}
-	// Caller-owned region data and snapshot edits cannot mutate persisted configuration.
-	address.Form.Name = "external edit"
 	got := service.Snapshot().Tasks[0]
-	if got.ShippingAddress.Form.Name != "测试收件人" || strings.Join(got.ShippingAddress.Form.Region, "/") != "四川省/成都市/测试区" {
-		t.Fatal("address normalization or ownership failed")
-	}
-	got.ShippingAddress.Form.Region[0] = "changed"
-	invalid := *got.ShippingAddress
-	invalid.Form.Phone = "invalid"
-	if service.SaveAddress(task.ID, &invalid) == nil {
-		t.Fatal("accepted invalid phone")
-	}
 	service, err = New(root, db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = service.Snapshot().Tasks[0]
-	if got.Note != "特殊说明\n需要相邻座位" || got.ShippingAddress.Form.Region[0] != "四川省" {
-		t.Fatal("note/address not persisted")
+	if got.Note != "特殊说明\n需要相邻座位" {
+		t.Fatal("note not persisted")
 	}
 	for _, entry := range got.Logs {
-		if strings.Contains(entry.Text, "测试收件人") || strings.Contains(entry.Text, "13800000000") || strings.Contains(entry.Text, "测试街道") || strings.Contains(entry.Text, "特殊说明") {
-			t.Fatal("sensitive details copied to log")
+		if strings.Contains(entry.Text, "特殊说明") {
+			t.Fatal("note contents copied to log")
 		}
-	}
-	count := len(got.Logs)
-	if err = service.SaveAddress(task.ID, got.ShippingAddress); err != nil {
-		t.Fatal(err)
-	}
-	if len(service.Snapshot().Tasks[0].Logs) != count {
-		t.Fatal("unchanged address emitted duplicate log")
-	}
-	if err = service.SaveAddress(task.ID, nil); err != nil {
-		t.Fatal(err)
 	}
 	if err = service.SaveNote(task.ID, ""); err != nil {
 		t.Fatal(err)
@@ -299,15 +275,53 @@ func TestTaskNoteAndShippingAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = service.Snapshot().Tasks[0]
-	if got.ShippingAddress != nil || got.Note != "" {
-		t.Fatal("clear did not persist")
+	if got.Note != "" {
+		t.Fatal("note clear did not persist")
 	}
 	db.Close()
-	if service.SaveAddress(task.ID, address) == nil {
-		t.Fatal("expected persistence failure")
+}
+
+func TestLegacyShippingAddressIsRemovedOnLoad(t *testing.T) {
+	root := t.TempDir()
+	writeCatalog(t, root, fixture())
+	db, err := store.Open(filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if service.Snapshot().Tasks[0].ShippingAddress != nil {
-		t.Fatal("failed commit changed address")
+	defer db.Close()
+	service, err := New(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Create(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := db.Get("tasks.v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	tasks := doc["tasks"].([]any)
+	tasks[0].(map[string]any)["shippingAddress"] = map[string]any{"form": map[string]any{"name": "Legacy recipient", "phone": "13800000000"}}
+	raw, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Put("tasks.v1", raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = New(root, db); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = db.Get("tasks.v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"shippingAddress"`)) || bytes.Contains(raw, []byte("Legacy recipient")) {
+		t.Fatal("legacy shipping address data was retained")
 	}
 }
 

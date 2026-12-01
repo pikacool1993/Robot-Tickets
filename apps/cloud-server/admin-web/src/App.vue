@@ -154,16 +154,16 @@ onMounted(async () => { refreshTimer = setInterval(() => { if (Date.now() >= ref
 </script>
 
 <template>
-  <main v-if="route.path === '/admin/login'" class="login-page"><form class="login-card" @submit.prevent="login"><div class="login-brand"><span class="brand-mark"><AdminIcon name="brand" /></span><span>ROBOT CONSOLE</span></div><h1>登录管理控制台</h1><p class="login-subtitle">管理代理商、订单与终端业务</p><label>用户名<input v-model="loginForm.username" autocomplete="username" required /></label><label>密码<input v-model="loginForm.password" type="password" autocomplete="current-password" required /></label><p v-if="error" class="error">{{ error }}</p><button :disabled="loading">{{ loading ? '登录中…' : '登录' }}</button></form></main>
+  <main v-if="route.path === '/admin/login'" class="login-page"><form class="login-card" @submit.prevent="login"><div class="login-brand"><span class="brand-mark"><AdminIcon name="brand" /></span><span>看个球</span></div><h1>登录管理控制台</h1><p class="login-subtitle">管理代理商、订单与终端业务</p><label>用户名<input v-model="loginForm.username" autocomplete="username" required /></label><label>密码<input v-model="loginForm.password" type="password" autocomplete="current-password" required /></label><p v-if="error" class="error">{{ error }}</p><button :disabled="loading">{{ loading ? '登录中…' : '登录' }}</button></form></main>
 <ViewerRoster v-else-if="route.path === '/admin/orders/viewers'" />
 <main v-else class="shell">
   <aside class="admin-sidebar">
-    <div class="brand"><span class="brand-mark"><AdminIcon name="brand" /></span><div><strong>ROBOT</strong><small>业务管理控制台</small></div></div>
+    <div class="brand"><span class="brand-mark"><AdminIcon name="brand" /></span><div><strong>看个球</strong><small>业务管理控制台</small></div></div>
     <div class="nav-caption">工作空间</div>
     <nav aria-label="主导航">
       <RouterLink v-for="item in navigation" :key="item.to" :to="item.to" :class="{ active: item.to === '/admin/agents' ? route.path.startsWith(item.to) : item.to === '/admin/orders' ? route.path === item.to : route.path === item.to }"><AdminIcon :name="item.icon" /><span>{{ item.label }}</span><span class="nav-indicator"></span></RouterLink>
     </nav>
-    <div class="sidebar-footer"><span class="console-dot"></span>ROBOT 管理平台</div>
+    <div class="sidebar-footer"><span class="console-dot"></span>看个球管理平台</div>
   </aside>
   <section class="content">
     <header class="admin-header"><div class="page-heading"><span class="page-eyebrow">管理控制台 <span>/</span> {{ route.path.startsWith('/admin/tools') ? '工具' : route.path.startsWith('/admin/orders') ? '订单管理' : '代理商管理' }}</span><h1>{{ pageTitle }}</h1></div><div class="account"><span class="account-avatar"><AdminIcon name="user" /></span><span class="account-name">{{ username }}<small>管理员</small></span><button class="logout-button" aria-label="退出登录" @click="logout"><AdminIcon name="logout" /><span>退出</span></button></div></header><div v-if="error" class="alert">{{ error }}</div><AdminOrders v-if="route.path === '/admin/orders'" kind="match" /><AdminOrders v-else-if="route.path === '/admin/orders/season'" kind="season" /><OrderIPStats v-else-if="route.path === '/admin/orders/ip-stats'" /><MatchDetailTool v-else-if="route.path === '/admin/tools/match-detail'" /><TerminalTaskPage v-else-if="route.name === 'terminal-tasks'" :key="`${route.params.agentId}:${route.params.instance}`" />

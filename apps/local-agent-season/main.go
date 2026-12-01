@@ -67,7 +67,7 @@ func (a *App) GetAuthorization(id int64) (protocols.Attempt, error) {
 	return a.service.Authorization(id)
 }
 func (a *App) ImportConfig() error {
-	path, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: "选择客户端通信配置", Filters: []wruntime.FileFilter{{DisplayName: "Robot 配置文件 (*.cfg)", Pattern: "*.cfg"}}})
+	path, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{Title: "选择客户端通信配置", Filters: []wruntime.FileFilter{{DisplayName: "看个球配置文件 (*.cfg)", Pattern: "*.cfg"}}})
 	if err != nil {
 		return fmt.Errorf("无法打开文件选择窗口")
 	}
@@ -90,7 +90,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Unlock()
 	// Return to the Windows message loop before opening a native dialog.
 	go func() {
-		answer, err := wruntime.MessageDialog(ctx, wruntime.MessageDialogOptions{Type: wruntime.QuestionDialog, Title: "退出 Robot", Message: "确定退出程序吗？客户端登录、扫码等待、账号维护和开售等待将结束；已启动的微信或 YYB 协议服务继续在后台运行。", Buttons: []string{"Yes", "No"}, DefaultButton: "Yes", CancelButton: "No"})
+		answer, err := wruntime.MessageDialog(ctx, wruntime.MessageDialogOptions{Type: wruntime.QuestionDialog, Title: "退出看个球", Message: "确定退出程序吗？客户端登录、扫码等待、账号维护和开售等待将结束；已启动的微信或 YYB 协议服务继续在后台运行。", Buttons: []string{"Yes", "No"}, DefaultButton: "Yes", CancelButton: "No"})
 		a.mu.Lock()
 		a.closing = false
 		a.allowClose = err == nil && answer == "Yes"
@@ -104,7 +104,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 func fatal(message string) {
 	text, _ := win.UTF16PtrFromString(message)
-	title, _ := win.UTF16PtrFromString("Robot 启动失败")
+	title, _ := win.UTF16PtrFromString("看个球启动失败")
 	win.MessageBox(0, text, title, 0x10)
 	os.Exit(1)
 }
@@ -136,11 +136,7 @@ func main() {
 	}
 	defer file.Close()
 	debugNetwork := os.Getenv("ROBOT_DEBUG") == "1"
-	level := slog.LevelInfo
-	if debugNetwork {
-		level = slog.LevelDebug
-	}
-	logger := slog.New(slog.NewJSONHandler(file, &slog.HandlerOptions{Level: level}))
+	logger := slog.New(slog.NewJSONHandler(file, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	netdebug.Configure(logger, debugNetwork)
 	logger.Info("network response debug logging", "enabled", debugNetwork)
 	db, err := store.Open(dataDir)
@@ -163,7 +159,7 @@ func main() {
 	}
 	app := &App{service: service}
 	lockID := fmt.Sprintf("robot-season-agent-%x", sha256.Sum256([]byte(strings.ToLower(root))))
-	err = wails.Run(&options.App{Title: "Robot · 套票客户端", Width: 1600, Height: 960, MinWidth: 1280, MinHeight: 720, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
+	err = wails.Run(&options.App{Title: "看个球 · 套票客户端", Width: 1600, Height: 960, MinWidth: 1280, MinHeight: 720, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
 	if err != nil {
 		logger.Error("desktop runtime failed")
 		fatal("桌面窗口启动失败，请检查 WebView2 是否正确安装")
@@ -215,6 +211,9 @@ func (a *App) GetTaskPersonDetails(id int64, personID string) (tasks.PersonView,
 
 func (a *App) SaveAutoRefreshSettings(settings agent.AutoRefreshSettings) error {
 	return a.service.SaveAutoRefreshSettings(settings)
+}
+func (a *App) SaveSeasonOrderDelay(settings agent.SeasonOrderDelay) error {
+	return a.service.SaveSeasonOrderDelay(settings)
 }
 func (a *App) GetFeishuStatus() (feishunotify.View, error)   { return a.service.GetFeishuStatus() }
 func (a *App) TestFeishu() error                             { return a.service.TestFeishu() }

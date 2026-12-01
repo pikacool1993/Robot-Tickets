@@ -50,6 +50,10 @@ type Service struct {
 	authNotice      map[int64]authNoticeState
 	cloudSyncDone   chan struct{}
 	autoRefresh     AutoRefreshSettings
+	orderDelay      SeasonOrderDelay
+	runtimeDebug    map[int64][]runtimeDebugEntry
+	runtimeDebugQ   []runtimeDebugRef
+	runtimeDebugSeq uint64
 	nextAutoRefresh time.Time
 
 	saleWake         chan struct{}
@@ -101,6 +105,10 @@ func New(root string, db *store.Store, enc map[string][]byte, sign map[string]ed
 	s.alarm = orderalarm.New(db)
 	s.cloudSyncDone = make(chan struct{})
 	if err := s.initAutoRefresh(); err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := s.initSeasonOrderDelay(); err != nil {
 		cancel()
 		return nil, err
 	}

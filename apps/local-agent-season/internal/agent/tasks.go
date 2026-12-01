@@ -62,7 +62,9 @@ func (s *Service) TaskView() (SeasonView, error) {
 	for id, r := range s.saleRuns {
 		runs[id] = r
 	}
-	return SeasonView{View: s.taskViewLocked(), Sale: s.seasonSaleAtLocked(now), Runs: runs, AutoRefresh: s.autoRefresh}, nil
+	view := s.taskViewLocked()
+	s.mergeRuntimeDebugLogs(&view)
+	return SeasonView{View: view, Sale: s.seasonSaleAtLocked(now), Runs: runs, AutoRefresh: s.autoRefresh, OrderDelay: s.orderDelay}, nil
 }
 func (s *Service) taskViewLocked() tasks.View {
 	view := s.tasks.Snapshot()

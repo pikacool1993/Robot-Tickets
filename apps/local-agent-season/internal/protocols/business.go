@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/url"
+
+	"robot/apps/local-agent-season/internal/netdebug"
 )
 
 // MiniProgramCode returns only the short-lived code, never the surrounding keys.
 func (m *Manager) MiniProgramCode(ctx context.Context, id int64, expected Binding, appID string) (string, error) {
+	ctx = netdebug.WithTask(ctx, id, func(message string) { m.taskLog(id, "debug", message) })
 	m.mu.Lock()
 	current, ok := m.doc.Bindings[id]
 	active := m.active

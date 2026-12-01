@@ -12,15 +12,16 @@ export interface IPPoolView {pools:Record<string,IPPool>;bindings:Record<number,
 export interface SeasonTier { id: number; name: string; price: string; member_num: number }
 export interface Task { id: number; tierNames?: string[]; viewerNames?: string[]; people?: Person[]; businessStatus: string; businessMessage: string; note: string; shippingAddress?: ShippingAddress; logs?: TaskLog[]; latest?: TaskLog; wechatNickname?: string; protocolAvatar?: string; protocolStatus?: string; paused?: boolean; authProtocol?: string }
 export interface AutoRefreshSettings { enabled: boolean; intervalMinutes: number }
+export interface SeasonOrderDelay { orderMinMS: number; orderMaxMS: number }
 export interface FeishuStatus { enabled:boolean; configured:boolean; maskedWebhook:string; orderCreated:boolean; authExpired:boolean; syncedAt:string; syncError:string; lastResult:string; lastError:string; lastAt:string; pending:number; retryAt:string }
 export interface OrderAlarmStatus { enabled: boolean; active: boolean; preview: boolean; count: number; error: string }
-export interface TaskView { autoRefresh: AutoRefreshSettings; catalog: { season: number; tiers: SeasonTier[] }; configError: string; tasks: Task[]; sale: { name: string; sale_at: string; enabled: boolean; now: string; status: string }; runs: Record<number, { status: string; orderId?: string; tier?: { id: number; name: string; inventory: number } }> }
+export interface TaskView { autoRefresh: AutoRefreshSettings; orderDelay: SeasonOrderDelay; catalog: { season: number; tiers: SeasonTier[] }; configError: string; tasks: Task[]; sale: { name: string; sale_at: string; enabled: boolean; now: string; status: string }; runs: Record<number, { status: string; orderId?: string; tier?: { id: number; name: string; inventory: number } }> }
 export interface StartResult { started: number[]; skipped: Record<string, string> }
 export interface SeasonOrder { id: string; taskId: number; saleName: string; tierName: string; viewerNames: string[]; createdAt: string }
 interface Backend {
  GetSeasonOrders(): Promise<SeasonOrder[]>
  GetTaskPersonDetails(id: number, personID: string): Promise<Person>
- SaveAutoRefreshSettings(settings: AutoRefreshSettings): Promise<void>; GetFeishuStatus(): Promise<FeishuStatus>; TestFeishu(): Promise<void>
+ SaveAutoRefreshSettings(settings: AutoRefreshSettings): Promise<void>; SaveSeasonOrderDelay(settings: SeasonOrderDelay): Promise<void>; GetFeishuStatus(): Promise<FeishuStatus>; TestFeishu(): Promise<void>
  GetOrderAlarm(): Promise<OrderAlarmStatus>; SaveOrderAlarm(enabled: boolean): Promise<void>; StopOrderAlarm(): Promise<void>; PreviewOrderAlarm(): Promise<void>
  RandomizeTaskIP(id: number): Promise<string>
 
@@ -34,6 +35,6 @@ interface Backend {
 }
 declare global { interface Window { go?: { main: { App: Backend } } } }
 export function backend(): Backend {
- if (!window.go?.main?.App) throw new Error('请通过 Robot 套票客户端打开此界面')
+ if (!window.go?.main?.App) throw new Error('请通过看个球套票客户端打开此界面')
  return window.go.main.App
 }

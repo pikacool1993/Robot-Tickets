@@ -11,6 +11,47 @@ type AutoRefreshSettings struct {
 	IntervalMinutes int  `json:"intervalMinutes"`
 }
 
+type SeasonOrderDelay struct {
+	OrderMinMS int64 `json:"orderMinMS"`
+	OrderMaxMS int64 `json:"orderMaxMS"`
+}
+
+func (v SeasonOrderDelay) validate() error {
+	if v.OrderMinMS < 0 || v.OrderMaxMS < v.OrderMinMS || v.OrderMaxMS > 86400000 {
+		return errors.New("首次下单偏移范围无效，须在 0～86400 秒内且最晚不小于最早")
+	}
+	return nil
+}
+
+func (s *Service) initSeasonOrderDelay() error {
+	s.orderDelay = SeasonOrderDelay{OrderMinMS: 4500, OrderMaxMS: 7500}
+	raw, err := s.store.Get("season-order-delay.v1")
+	if err != nil {
+		return err
+	}
+	if len(raw) > 0 && (json.Unmarshal(raw, &s.orderDelay) != nil || s.orderDelay.validate() != nil) {
+		return errors.New("首次下单偏移设置无效")
+	}
+	return nil
+}
+
+func (s *Service) SaveSeasonOrderDelay(v SeasonOrderDelay) error {
+	if err := v.validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(v)
+	if err := s.store.Put("season-order-delay.v1", raw); err != nil {
+		return errors.New("首次下单偏移保存失败")
+	}
+	s.orderDelay = v
+	return nil
+}
+
 func (v AutoRefreshSettings) validate() error {
 	if v.IntervalMinutes < 1 || v.IntervalMinutes > 1440 {
 		return errors.New("自动刷新间隔须为 1～1440 分钟的整数")
@@ -72,7 +113,7 @@ func (s *Service) tickAutoRefreshLocked(now time.Time) {
 			continue
 		}
 		switch s.saleRuns[id].Status {
-		case "maintenance", "checking_stock", "sale_ready", "checking_members", "submitting_order", "stopping_order":
+		case "maintenance", "checking_stock", "sale_ready", "checking_members", "waiting_order", "submitting_order", "stopping_order":
 			continue
 		case "maintenance_failed":
 			if !run.autoRetry {

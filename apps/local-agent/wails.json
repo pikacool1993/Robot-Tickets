@@ -1,11 +1,18 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "Robot",
-  "outputfilename": "Robot",
+  "name": "KanGeQiu",
+  "outputfilename": "看个球",
   "frontend:install": "pnpm install --frozen-lockfile",
   "frontend:build": "pnpm build",
   "frontend:dev:watcher": "pnpm dev",
   "frontend:dev:serverUrl": "http://127.0.0.1:5173",
-  "author": {"name": "Robot"},
-  "info": {"companyName": "Robot", "productName": "Robot", "productVersion": "0.1.0", "copyright": "Robot"}
+  "author": {
+    "name": "看个球"
+  },
+  "info": {
+    "companyName": "看个球",
+    "productName": "看个球",
+    "productVersion": "0.1.0",
+    "copyright": "看个球"
+  }
 }

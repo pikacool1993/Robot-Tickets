@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api } from './api'
+import { api } from './api.ts'
 import DateTimeField from './DateTimeField.vue'
 const emit = defineEmits<{ close: []; unauthorized: [] }>()
 const dialog = ref<HTMLDialogElement>()

@@ -9,7 +9,6 @@ import (
 
 	protocol "robot/apps/cloud-server/pkg/clientprotocol"
 	"robot/apps/local-agent-season/internal/business"
-	"robot/apps/local-agent-season/internal/ippool"
 	"robot/apps/local-agent-season/internal/tasks"
 )
 
@@ -22,6 +21,8 @@ type seasonRun struct {
 	authorizationID string
 	infoLoaded      bool
 	resumeAt        time.Time
+	orderTarget     time.Time
+	orderTargetSet  bool
 }
 type SaleSnapshot struct {
 	protocol.SeasonSale
@@ -30,6 +31,7 @@ type SaleSnapshot struct {
 }
 type SeasonView struct {
 	AutoRefresh AutoRefreshSettings `json:"autoRefresh"`
+	OrderDelay  SeasonOrderDelay    `json:"orderDelay"`
 	tasks.View
 	Sale SaleSnapshot        `json:"sale"`
 	Runs map[int64]seasonRun `json:"runs"`
@@ -135,7 +137,7 @@ func (s *Service) advanceSeasonLocked(now time.Time) {
 			s.advanceSeasonMaintenanceLocked(id, r, sale.Status)
 			continue
 		}
-		if r.Status != "waiting" && r.Status != "checking_stock" && r.Status != "sale_ready" && r.Status != "checking_members" {
+		if r.Status != "waiting" && r.Status != "checking_stock" && r.Status != "sale_ready" && r.Status != "checking_members" && r.Status != "waiting_order" {
 			continue
 		}
 		switch sale.Status {
@@ -161,7 +163,7 @@ func (s *Service) requireSeasonStoppedLocked(id int64) error {
 		return errors.New("套票订单正在处理")
 	}
 	switch s.saleRuns[id].Status {
-	case "waiting", "checking_stock", "sale_ready", "checking_members", "maintenance", "maintenance_failed":
+	case "waiting", "checking_stock", "sale_ready", "checking_members", "waiting_order", "maintenance", "maintenance_failed":
 		return errors.New("请先停止套票任务，再修改配置")
 	}
 	return nil
@@ -174,7 +176,12 @@ func (s *Service) pauseSeasonForMaintenanceLocked(id int64, authorizationID stri
 	if cancel := s.saleRuns[id].cancel; cancel != nil {
 		cancel()
 	}
-	s.saleRuns[id] = seasonRun{Status: "maintenance", authorizationID: authorizationID}
+	run := s.saleRuns[id]
+	run.Status = "maintenance"
+	run.authorizationID = authorizationID
+	run.cancel = nil
+	run.request = nil
+	s.saleRuns[id] = run
 }
 
 func (s *Service) advanceSeasonMaintenanceLocked(id int64, run seasonRun, saleStatus string) {
@@ -208,7 +215,11 @@ func (s *Service) advanceSeasonMaintenanceLocked(id int64, run seasonRun, saleSt
 		s.finishSeasonStockLocked(id, seasonRun{Status: "maintenance_failed"}, "业务资料刷新未完成，请重试或停止任务")
 		return
 	}
-	s.saleRuns[id] = seasonRun{Status: "waiting"}
+	run.Status = "waiting"
+	run.authorizationID = ""
+	run.cancel = nil
+	run.request = nil
+	s.saleRuns[id] = run
 	if saleStatus == "open" {
 		s.startSeasonStockLocked(id)
 	}
@@ -233,7 +244,11 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	previous := s.saleRuns[id]
 	infoLoaded := previous.infoLoaded
-	s.saleRuns[id] = seasonRun{Status: "checking_stock", cancel: cancel, request: ctx, infoLoaded: infoLoaded, resumeAt: previous.resumeAt}
+	if !previous.orderTargetSet {
+		previous.orderTarget = s.newSeasonOrderTargetLocked(time.Now())
+		previous.orderTargetSet = true
+	}
+	s.saleRuns[id] = seasonRun{Status: "checking_stock", cancel: cancel, request: ctx, infoLoaded: infoLoaded, resumeAt: previous.resumeAt, orderTarget: previous.orderTarget, orderTargetSet: previous.orderTargetSet}
 	s.businessWG.Add(1)
 	go func() {
 		defer s.businessWG.Done()
@@ -258,7 +273,7 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 			return
 		}
 		s.mu.Unlock()
-		request, done := context.WithTimeout(ippool.WithTask(ctx, id), 20*time.Second)
+		request, done := context.WithTimeout(s.taskNetworkContext(ctx, id), 20*time.Second)
 		var stock []business.SeasonTierStock
 		var err error
 		if !infoLoaded {
@@ -302,6 +317,22 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 	}()
 }
 
+func (s *Service) newSeasonOrderTargetLocked(localNow time.Time) time.Time {
+	sale := s.seasonSaleAtLocked(localNow)
+	serverNow := sale.Now
+	start := sale.SaleAt.Add(time.Duration(s.orderDelay.OrderMinMS) * time.Millisecond)
+	end := sale.SaleAt.Add(time.Duration(s.orderDelay.OrderMaxMS) * time.Millisecond)
+	if serverNow.After(start) {
+		start = serverNow
+	}
+	if !serverNow.Before(end) || end.Before(start) {
+		return time.Time{}
+	}
+	window := end.Sub(start)
+	delay := start.Sub(serverNow) + time.Duration(rand.Int64N(int64(window)+1))
+	return localNow.Add(delay)
+}
+
 func (s *Service) deliverSeasonStockLocked(source int64, stock []business.SeasonTierStock) {
 	hasStock := false
 	for _, tier := range stock {
@@ -337,6 +368,11 @@ func (s *Service) deliverSeasonStockLocked(source int64, stock []business.Season
 }
 
 func (s *Service) finishSeasonStockLocked(id int64, run seasonRun, message string) {
+	previous := s.saleRuns[id]
+	if !run.orderTargetSet && previous.orderTargetSet {
+		run.orderTarget = previous.orderTarget
+		run.orderTargetSet = true
+	}
 	s.saleRuns[id] = run
 	_ = s.tasks.AppendLog(id, "info", message)
 }

@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { backend, type AutoRefreshSettings, type TaskView } from './bridge'
+import { backend, type AutoRefreshSettings, type SeasonOrderDelay, type TaskView } from './bridge'
 import FeishuPanel from './FeishuPanel.vue'
 import OrderAlarm from './OrderAlarm.vue'
 
-const props = defineProps<{ sale?: TaskView['sale']; autoRefresh?: AutoRefreshSettings; busy: boolean }>()
+const props = defineProps<{ sale?: TaskView['sale']; autoRefresh?: AutoRefreshSettings; orderDelay?: SeasonOrderDelay; busy: boolean }>()
 const emit = defineEmits<{ sync: []; settingsSaved: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const settings = ref<HTMLDialogElement>()
 const defaultSettings = (): AutoRefreshSettings => ({ enabled: false, intervalMinutes: 30 })
+const defaultOrderDelay = (): SeasonOrderDelay => ({ orderMinMS: 4500, orderMaxMS: 7500 })
 const draft = ref(defaultSettings())
+const delayDraft = ref(defaultOrderDelay())
 const saving = ref(false), settingsOpen = ref(false), settingsError = ref('')
 function openSettings() {
   draft.value = { ...(props.autoRefresh ?? defaultSettings()) }
+  delayDraft.value = { ...(props.orderDelay ?? defaultOrderDelay()) }
   settingsError.value = ''
   settingsOpen.value = true
   settings.value?.showModal()
@@ -22,6 +25,7 @@ async function saveSettings() {
   saving.value = true
   settingsError.value = ''
   try {
+    await backend().SaveSeasonOrderDelay({ ...delayDraft.value })
     await backend().SaveAutoRefreshSettings({ ...draft.value })
     settings.value?.close()
     emit('settingsSaved')
@@ -45,6 +49,8 @@ const saleDate = computed(() => {
   const parts = Object.fromEntries(dateFormat.formatToParts(new Date(value)).map(part => [part.type, part.value]))
   return [parts.year, parts.month, parts.day].join('/') + ' ' + [parts.hour, parts.minute, parts.second].join(':')
 })
+const orderMin = computed({ get: () => delayDraft.value.orderMinMS / 1000, set: (v: number) => { delayDraft.value.orderMinMS = Math.round(v * 1000) } })
+const orderMax = computed({ get: () => delayDraft.value.orderMaxMS / 1000, set: (v: number) => { delayDraft.value.orderMaxMS = Math.round(v * 1000) } })
 const statusText = computed(() => {
   const sale = props.sale
   if (!sale) return '正在同步'
@@ -104,6 +110,17 @@ const statusText = computed(() => {
       <div class="inventory-dialog-content">
         <form id="season-settings-form" @submit.prevent="saveSettings">
           <fieldset class="inventory-settings" :disabled="saving">
+            <h3 class="settings-section-title">首次下单偏移</h3>
+            <div class="settings-row">
+              <span id="season-order-range-label" class="settings-row-label">随机等待范围</span>
+              <div class="settings-range" role="group" aria-labelledby="season-order-range-label">
+                <input v-model.number="orderMin" aria-label="首次下单最早偏移（秒）" title="最早偏移" type="number" min="0" max="86400" step="0.001" required />
+                <span class="settings-range-separator" aria-hidden="true">—</span>
+                <input v-model.number="orderMax" aria-label="首次下单最晚偏移（秒）" title="最晚偏移" type="number" :min="orderMin" max="86400" step="0.001" required />
+                <span class="settings-unit">秒</span>
+              </div>
+            </div>
+            <p class="settings-help">开售后库存及套票信息照常立即查询；只有首次创建订单会按此范围随机等待。</p>
             <h3 class="settings-section-title">定时刷新</h3>
             <div class="settings-row">
               <span class="settings-row-label">自动刷新</span>
@@ -120,7 +137,7 @@ const statusText = computed(() => {
         <p v-if="settingsError" role="alert">{{ settingsError }}</p>
       </div>
       <footer class="inventory-dialog-footer">
-        <button type="button" :disabled="saving" @click="draft = defaultSettings()">恢复默认设置</button>
+        <button type="button" :disabled="saving" @click="{ draft = defaultSettings(); delayDraft = defaultOrderDelay() }">恢复默认设置</button>
         <div>
           <button type="button" :disabled="saving" @click="settings?.close()">取消</button>
           <button type="submit" form="season-settings-form" class="inventory-primary" :disabled="saving">{{ saving ? '保存中…' : '保存设置' }}</button>

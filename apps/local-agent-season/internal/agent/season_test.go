@@ -119,6 +119,32 @@ func TestPickSeasonTierWeights(t *testing.T) {
 	}
 }
 
+func TestSeasonOrderTargetUsesRandomOffsetWindow(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	saleAt := now.Add(time.Minute)
+	s := &Service{
+		sale:       SaleSnapshot{SeasonSale: protocol.SeasonSale{Name: "测试套票", Enabled: true, SaleAt: saleAt}},
+		saleSynced: now,
+		orderDelay: SeasonOrderDelay{OrderMinMS: 4500, OrderMaxMS: 7500},
+	}
+	target := s.newSeasonOrderTargetLocked(now)
+	if target.Before(saleAt.Add(4500*time.Millisecond)) || target.After(saleAt.Add(7500*time.Millisecond)) {
+		t.Fatalf("target %s is outside the sale-relative offset window", target)
+	}
+
+	lateNow := saleAt.Add(6 * time.Second)
+	s.saleSynced = lateNow
+	lateTarget := s.newSeasonOrderTargetLocked(lateNow)
+	if lateTarget.Before(lateNow) || lateTarget.After(saleAt.Add(7500*time.Millisecond)) {
+		t.Fatalf("late-start target %s is outside the remaining offset window", lateTarget)
+	}
+
+	s.saleSynced = saleAt.Add(8 * time.Second)
+	if got := s.newSeasonOrderTargetLocked(s.saleSynced); !got.IsZero() {
+		t.Fatalf("expected no delay after the offset window, got %s", got)
+	}
+}
+
 func TestSeasonStockBroadcastMatchesOtherMonitoringTask(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "config"), 0700); err != nil {

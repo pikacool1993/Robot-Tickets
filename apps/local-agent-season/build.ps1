@@ -38,12 +38,6 @@ try {
     if (!(Test-Path -LiteralPath "$OutputDir/config/season-ticket-catalog.json")) {
         Copy-Item -LiteralPath $ticketCatalog -Destination "$OutputDir/config/season-ticket-catalog.json"
     }
-    $billRegions = Join-Path $PSScriptRoot "config/bill-regions.json"
-    if (!(Test-Path -LiteralPath $billRegions)) { throw "Missing config/bill-regions.json" }
-    Get-Content -LiteralPath $billRegions -Raw -Encoding UTF8 | ConvertFrom-Json | Out-Null
-    if (!(Test-Path -LiteralPath "$OutputDir/config/bill-regions.json")) {
-        Copy-Item -LiteralPath $billRegions -Destination "$OutputDir/config/bill-regions.json"
-    }
     $previousOS = $env:GOOS
     $previousArch = $env:GOARCH
     $previousCGO = $env:CGO_ENABLED
@@ -75,15 +69,15 @@ try {
             }
         }
         @'
-Protocol services for Robot local-agent-season (Windows x64).
-Robot login prompts for the selected protocol proxy before starting the service.
-Leave the proxy empty for direct connections. Robot manages service startup and controls.
-Closing Robot keeps protocol services running; heartbeat/refresh resumes after next login.
+看个球套票客户端的 Windows x64 协议服务。
+登录看个球套票客户端时，可为所选协议设置代理。
+代理留空时使用直连。客户端负责启动和控制协议服务。
+关闭客户端后，协议服务会继续运行；下次登录后恢复心跳和刷新。
 WeChat requires external Redis; configure protocols/wechat/conf/app.conf and enable Redis persistence.
 Runtime account data is not part of the delivery package. Do not copy a used data folder.
 '@ | Set-Content -LiteralPath "$OutputDir/protocols/README.txt" -Encoding UTF8
-        go build -tags production -trimpath -ldflags "-s -w -H windowsgui" -o "$OutputDir/RobotSeason.exe" .
+        go build -tags production -trimpath -ldflags "-s -w -H windowsgui" -o "$OutputDir/看个球套票.exe" .
         if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
     } finally { $env:GOOS = $previousOS; $env:GOARCH = $previousArch; $env:CGO_ENABLED = $previousCGO }
-    Write-Output "Built $OutputDir/RobotSeason.exe. Place the exported bootstrap.cfg in $OutputDir/config/."
+    Write-Output "Built $OutputDir/看个球套票.exe. Place the exported bootstrap.cfg in $OutputDir/config/."
 } finally { Pop-Location }

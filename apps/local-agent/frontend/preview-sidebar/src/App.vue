@@ -60,11 +60,11 @@ onUnmounted(() => { if (timer) clearInterval(timer); form.password = '' })
 <template>
   <main v-if="!state?.loggedIn" class="login-page">
       <section class="card login-card" aria-label="客户端登录">
-        <div class="brand"><span class="mark">R</span><span>Robot<small>本地客户端</small></span></div>
+        <div class="brand"><span class="mark">看</span><span>看个球<small>本地客户端</small></span></div>
         <div v-if="error" role="alert" class="notice error">{{ error }}</div>
         <div v-if="state?.notice" class="notice">{{ state.notice }}</div>
         <template v-if="!ready"><h2>正在初始化</h2><p>准备本地配置与运行环境。</p></template>
-        <template v-else-if="!state?.configured"><span class="step">首次使用</span><h2>导入通信配置</h2><p>选择管理员提供的 <strong>bootstrap.cfg</strong> 文件，配置完成后即可登录。</p><div class="file-box"><span class="file-icon">CFG</span><strong>客户端通信配置</strong><span>仅接受有效的 Robot 配置文件</span></div><button class="primary full" :disabled="busy" @click="importConfig">{{ busy ? '正在导入…' : '选择 .cfg 配置文件' }}</button><small class="hint">如软件包已附带配置，首次启动会自动导入。</small></template>
+        <template v-else-if="!state?.configured"><span class="step">首次使用</span><h2>导入通信配置</h2><p>选择管理员提供的 <strong>bootstrap.cfg</strong> 文件，配置完成后即可登录。</p><div class="file-box"><span class="file-icon">CFG</span><strong>客户端通信配置</strong><span>仅接受有效的看个球配置文件</span></div><button class="primary full" :disabled="busy" @click="importConfig">{{ busy ? '正在导入…' : '选择 .cfg 配置文件' }}</button><small class="hint">如软件包已附带配置，首次启动会自动导入。</small></template>
         <template v-else-if="!state.loggedIn">
           <h2>代理商登录</h2><p class="login-subtitle">登录你的本地工作空间</p>
           <form @submit.prevent="login">

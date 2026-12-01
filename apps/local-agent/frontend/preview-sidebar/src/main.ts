@@ -20,7 +20,7 @@ window.go = {main:{App:{
  SaveTaskNote:async(id:number,note:string)=>{tasks.find(t=>t.id===id).note=note},SaveTaskSeats:async(id:number,mode:string,selected:string[])=>Object.assign(tasks.find(t=>t.id===id),{mode,selected}),DeleteTask:async(id:number)=>{tasks.splice(tasks.findIndex(t=>t.id===id),1)},
  SaveInventorySettings:async(settings:any)=>{inventory.settings=settings},SyncInventoryClock:async()=>{inventory.offsetMS=0},StartInventory:async(id:number)=>{inventory.runs[id]={status:'monitoring',message:'演示：库存监控中',target:''}},StopInventory:async(id:number)=>{delete inventory.runs[id]},
  Logout:async()=>{window.alert('这是布局预览，退出登录入口已移至侧边栏底部。')},
- RefreshTaskPeople:async()=>{},SaveTaskCross:async()=>{},CopyTaskLogs:async()=>{},SaveTaskAddress:async(id:number,address:any)=>{tasks.find(t=>t.id===id).shippingAddress=address},
+ RefreshTaskPeople:async()=>{},SaveTaskCross:async()=>{},CopyTaskLogs:async()=>{},
  SaveTaskPeople:async(id:number,ids:string[])=>{const t=tasks.find(t=>t.id===id);t.peopleSelected=ids;t.spectatorNames=t.people.filter((p:any)=>ids.includes(p.id)).map((p:any)=>p.name)},GetTaskPersonDetails:async()=>({id:'p1',name:'示例观演人',card:'************1234',phone:'138****0000',self:true}),
  BeginAuthorization:async(id:number)=>({id:'demo',taskID:id,protocol:'yyb',image:'',status:'failed',message:'预览版本不连接真实授权服务',expiresAt:''}),GetAuthorization:async(id:number)=>({id:'demo',taskID:id,protocol:'yyb',image:'',status:'failed',message:'预览版本不连接真实授权服务',expiresAt:''})
 } as any}}

@@ -60,7 +60,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); form.password = '' })
 <template>
   <main v-if="!state?.loggedIn" class="login-page">
       <section class="card login-card" aria-label="客户端登录">
-        <div class="brand"><span class="mark">R</span><span>Robot<small>本地客户端</small></span></div>
+        <div class="brand"><span class="mark">看</span><span>看个球<small>本地客户端</small></span></div>
         <div v-if="error" role="alert" class="notice error">{{ error }}</div>
         <div v-if="state?.notice" class="notice">{{ state.notice }}</div>
         <template v-if="!ready"><h2>正在初始化</h2></template>

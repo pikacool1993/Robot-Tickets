@@ -15,7 +15,7 @@ const salePanel = ref<InstanceType<typeof SeasonSalePanel>>()
 const ipBindings = ref<IPPoolView['bindings']>({})
 const copyNotice = ref(''), notice = ref('')
 const tierSaveFailed = ref(false)
-const submitting = (id: number) => ['submitting_order', 'stopping_order'].includes(run(id) || '')
+const submitting = (id: number) => ['waiting_order', 'submitting_order', 'stopping_order'].includes(run(id) || '')
 const canRefresh = (task: Task) => !submitting(task.id) && task.protocolStatus === 'alive' && task.businessStatus !== 'loading'
 const safeImage = computed(() => /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attempt.value?.image || '') ? attempt.value!.image : '')
 function ipLabel(id: number) {
@@ -112,7 +112,7 @@ function fullTime(value: string) {
  return Number.isNaN(date.getTime()) ? value : fmt.format(date)
 }
 function clock(value: string) { return fullTime(value).split(' ').at(-1) }
-const logLabels: Record<string,string> = { info:'普通', success:'成功', warning:'警告', error:'错误' }
+const logLabels: Record<string,string> = { debug:'调试', info:'普通', success:'成功', warning:'警告', error:'错误' }
 const rows = computed(() => {
  const q = query.value.trim().toLowerCase()
  return (view.value?.tasks || []).filter(t => !q || [String(t.id), t.wechatNickname, t.note, ...(t.viewerNames || []), ...(t.tierNames || [])].some(x => x?.toLowerCase().includes(q)))
@@ -124,11 +124,12 @@ const missing = computed(() => {
  return names.value.map(n => n.trim()).filter(n => n && !known.has(n))
 })
 const run = (id: number) => view.value?.runs[id]?.status
-const locked = (id: number) => ['waiting','checking_stock','sale_ready','checking_members','submitting_order','stopping_order','maintenance','maintenance_failed'].includes(run(id) || '')
+const locked = (id: number) => ['waiting','checking_stock','sale_ready','checking_members','waiting_order','submitting_order','stopping_order','maintenance','maintenance_failed'].includes(run(id) || '')
 function status(t: Task) {
  if (run(t.id) === 'waiting') return '等待开售'
  if (run(t.id) === 'checking_stock') return '库存监控中'
  if (run(t.id) === 'checking_members') return '正在核对观演人'
+ if (run(t.id) === 'waiting_order') return '等待首次下单时间'
  if (run(t.id) === 'submitting_order') return '正在创建订单'
  if (run(t.id) === 'stopping_order') return '正在等待下单结果'
  if (run(t.id) === 'order_created') return '待支付'
@@ -279,7 +280,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
     <SeasonOrders v-else-if="page === 'orders'" />
     <section v-else class="tw-body">
       <section class="tw-task-controls" aria-label="任务操作">
-        <SeasonSalePanel ref="salePanel" :sale="view?.sale" :auto-refresh="view?.autoRefresh" :busy="busy" @settings-saved="reload()" @sync="action(() => backend().RefreshSeasonSale())">
+        <SeasonSalePanel ref="salePanel" :sale="view?.sale" :auto-refresh="view?.autoRefresh" :order-delay="view?.orderDelay" :busy="busy" @settings-saved="reload()" @sync="action(() => backend().RefreshSeasonSale())">
           <template #title><h1>任务 <span class="tw-task-count">{{ view?.tasks.length ?? 0 }}</span></h1></template>
           <div class="tw-toolbar">
             <div class="tw-task-search-actions">

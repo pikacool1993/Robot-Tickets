@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"robot/apps/local-agent-season/internal/business"
-	"robot/apps/local-agent-season/internal/ippool"
 	"robot/apps/local-agent-season/internal/protocols"
 )
 
@@ -160,7 +159,7 @@ func (s *Service) startReferenceLocked(id int64, b protocols.Binding, automatic 
 		defer s.businessWG.Done()
 		request, done := context.WithTimeout(ctx, 2*time.Minute)
 		defer done()
-		session, people, err := s.businessClient.RefreshWithLogin(ippool.WithTask(request, id), cfg, device, business.Session{}, func(ctx context.Context) (string, error) {
+		session, people, err := s.businessClient.RefreshWithLogin(s.taskNetworkContext(request, id), cfg, device, business.Session{}, func(ctx context.Context) (string, error) {
 			return runtime.MiniProgramCode(ctx, id, b, business.AppID)
 		}, func(string, string) {}, nil)
 		s.mu.Lock()

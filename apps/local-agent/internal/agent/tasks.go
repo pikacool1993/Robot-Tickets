@@ -159,11 +159,3 @@ func (s *Service) SaveTaskNote(id int64, note string) error {
 	}
 	return s.tasks.SaveNote(id, note)
 }
-func (s *Service) SaveTaskAddress(id int64, address *tasks.ShippingAddress) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.requireTaskSession(); err != nil {
-		return err
-	}
-	return s.tasks.SaveAddress(id, address)
-}
