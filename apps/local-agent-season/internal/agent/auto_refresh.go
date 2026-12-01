@@ -72,7 +72,7 @@ func (s *Service) tickAutoRefreshLocked(now time.Time) {
 			continue
 		}
 		switch s.saleRuns[id].Status {
-		case "maintenance", "checking_stock", "sale_ready":
+		case "maintenance", "checking_stock", "sale_ready", "checking_members", "submitting_order", "stopping_order":
 			continue
 		case "maintenance_failed":
 			if !run.autoRetry {

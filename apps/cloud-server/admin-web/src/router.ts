@@ -12,6 +12,7 @@ export const router = createRouter({
     { path: '/admin/orders/viewers', component: { render: () => null }, meta: { requiresAuth: true } },
     { path: '/admin/tools/match-detail', component: { render: () => null }, meta: { requiresAuth: true } },
     { path: '/admin/orders/ip-stats', component: { render: () => null }, meta: { requiresAuth: true } },
+    { path: '/admin/orders/season', component: { render: () => null }, meta: { requiresAuth: true } },
     { path: '/admin/orders', component: { render: () => null }, meta: { requiresAuth: true } },
     { path: '/:pathMatch(.*)*', redirect: '/admin/login' },
   ],

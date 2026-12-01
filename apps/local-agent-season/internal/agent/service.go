@@ -14,6 +14,7 @@ import (
 	"robot/apps/local-agent-season/internal/cloud"
 	"robot/apps/local-agent-season/internal/feishunotify"
 	"robot/apps/local-agent-season/internal/ippool"
+	"robot/apps/local-agent-season/internal/orderalarm"
 	"robot/apps/local-agent-season/internal/store"
 	"robot/apps/local-agent-season/internal/tasks"
 	"strings"
@@ -45,18 +46,20 @@ type State struct {
 }
 type Service struct {
 	feishu          *feishunotify.Manager
+	alarm           *orderalarm.Manager
 	authNotice      map[int64]authNoticeState
 	cloudSyncDone   chan struct{}
 	autoRefresh     AutoRefreshSettings
 	nextAutoRefresh time.Time
 
-	saleWake    chan struct{}
-	saleDone    chan struct{}
-	saleFetchMu sync.Mutex
-	sale        SaleSnapshot
-	saleSynced  time.Time
-	saleOffset  time.Duration
-	saleRuns    map[int64]seasonRun
+	saleWake         chan struct{}
+	saleDone         chan struct{}
+	saleFetchMu      sync.Mutex
+	sale             SaleSnapshot
+	saleSynced       time.Time
+	saleOffset       time.Duration
+	saleRuns         map[int64]seasonRun
+	seasonSubmitting map[int64]bool
 
 	ipPool *ippool.Manager
 
@@ -95,6 +98,7 @@ func New(root string, db *store.Store, enc map[string][]byte, sign map[string]ed
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{store: db, root: root, enc: enc, sign: sign, state: State{InstanceID: id, Connection: "未登录"}, ctx: ctx, cancel: cancel, done: make(chan struct{}), log: logger, saleRuns: map[int64]seasonRun{}, saleWake: make(chan struct{}, 1), saleDone: make(chan struct{})}
 	s.tasks = taskService
+	s.alarm = orderalarm.New(db)
 	s.cloudSyncDone = make(chan struct{})
 	if err := s.initAutoRefresh(); err != nil {
 		cancel()
@@ -297,6 +301,9 @@ func (s *Service) Login(f Form) error {
 }
 func (s *Service) clearSession(notice string) {
 	s.resetSaleLocked()
+	if s.alarm != nil {
+		s.alarm.Stop()
+	}
 	if s.feishu != nil {
 		s.feishu.Cancel()
 		go s.feishu.Close()
@@ -391,6 +398,9 @@ func (s *Service) monitor() {
 	}
 }
 func (s *Service) Close() {
+	if s.alarm != nil {
+		s.alarm.Close()
+	}
 	s.cancel()
 	<-s.done
 	<-s.saleDone
@@ -419,4 +429,40 @@ func (s *Service) Close() {
 	if s.ipPool != nil {
 		s.ipPool.Close()
 	}
+}
+
+func (s *Service) SetAlarmPlayer(player orderalarm.Player) { s.alarm.SetPlayer(player) }
+func (s *Service) GetOrderAlarm() (orderalarm.View, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return orderalarm.View{}, err
+	}
+	return s.alarm.View(), nil
+}
+func (s *Service) SaveOrderAlarm(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return err
+	}
+	return s.alarm.Enable(enabled)
+}
+func (s *Service) StopOrderAlarm() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return err
+	}
+	s.alarm.Stop()
+	return nil
+}
+func (s *Service) PreviewOrderAlarm() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return err
+	}
+	s.alarm.Preview()
+	return nil
 }

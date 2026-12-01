@@ -56,7 +56,7 @@ export const api = {
   revealOrderViewers: (id: string, orderId: number) => request(`/agents/${id}/orders/${orderId}/reveal-viewers`, 'POST', { confirm: true }),
   setOrderNotification: (id:number, notified:boolean) => request(`/orders/${id}/notification`, "PATCH", {notified}),
   deleteOrderRecord: (id:number) => request(`/orders/${id}`, "DELETE", {confirm:true}),
-  deleteAllOrderRecords: () => request('/orders', 'DELETE', {confirm:true}),
+  deleteAllOrderRecords: (order_type: 'match' | 'season') => request('/orders', 'DELETE', {confirm:true, order_type}),
   adminOrders: (filters: Record<string, string | number>) => { const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => String(value) !== '').map(([key, value]) => [key, String(value)])); return request(`/orders?${query}`) },
   orderIPStats: (filters: Record<string, string>) => { const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== '')); return request(`/orders/ip-stats?${query}`) },
   matchDetail: (match_id:number) => request('/tools/match-detail', 'POST', {match_id}),

@@ -33,6 +33,7 @@ func (s *Service) cloudSyncLoop() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
+			s.syncCloudSeasonOrder()
 			s.syncCloudTasks()
 		}
 	}

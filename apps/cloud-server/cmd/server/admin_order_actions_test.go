@@ -70,7 +70,7 @@ func TestDeleteAllAdminOrders(t *testing.T) {
 	for _, mode := range []string{"success", "empty", "unconfirmed", "unauthorized", "update-failure", "audit-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			s, mock := syncFixture(t)
-			want, body := 200, `{"confirm":true}`
+			want, body := 200, `{"confirm":true,"order_type":"match"}`
 			if mode == "unauthorized" {
 				mock.ExpectQuery("SELECT u.id FROM admin_sessions").WillReturnError(sql.ErrNoRows)
 				want = 401
@@ -83,7 +83,7 @@ func TestDeleteAllAdminOrders(t *testing.T) {
 			}
 			if mode != "unauthorized" && mode != "unconfirmed" {
 				mock.ExpectBegin()
-				q := mock.ExpectExec("UPDATE agent_orders SET admin_deleted_at=NOW.*WHERE admin_deleted_at IS NULL")
+				q := mock.ExpectExec("UPDATE agent_orders SET admin_deleted_at=NOW.*WHERE admin_deleted_at IS NULL AND match_id NOT LIKE 'season:%'")
 				if mode == "update-failure" {
 					q.WillReturnError(errors.New("update failed"))
 					mock.ExpectRollback()

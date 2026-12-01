@@ -318,6 +318,19 @@ func (s *Server) listAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	where := []string{}
 	args := []any{}
+	orderType := query.Get("order_type")
+	if orderType == "" {
+		orderType = "match"
+	}
+	switch orderType {
+	case "match":
+		where = append(where, "match_id NOT LIKE 'season:%'")
+	case "season":
+		where = append(where, "match_id LIKE 'season:%'")
+	default:
+		s.adminFailure(w, 400, s.adminKeyID, "invalid_input", "Invalid order type")
+		return
+	}
 	for _, filter := range []struct{ key, column string }{{"agent_id", "agent_id"}, {"client_number", "client_number"}, {"order_id", "order_id"}, {"match_id", "match_id"}} {
 		key, column := filter.key, filter.column
 		if value := strings.TrimSpace(query.Get(key)); value != "" {

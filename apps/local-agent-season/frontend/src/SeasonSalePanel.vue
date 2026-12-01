@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { backend, type AutoRefreshSettings, type TaskView } from './bridge'
 import FeishuPanel from './FeishuPanel.vue'
+import OrderAlarm from './OrderAlarm.vue'
 
 const props = defineProps<{ sale?: TaskView['sale']; autoRefresh?: AutoRefreshSettings; busy: boolean }>()
 const emit = defineEmits<{ sync: []; settingsSaved: [] }>()
@@ -114,6 +115,7 @@ const statusText = computed(() => {
             </div>
           </fieldset>
         </form>
+        <OrderAlarm v-if="settingsOpen" settings />
         <FeishuPanel v-if="settingsOpen" />
         <p v-if="settingsError" role="alert">{{ settingsError }}</p>
       </div>

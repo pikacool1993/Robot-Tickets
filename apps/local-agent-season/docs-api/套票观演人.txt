@@ -1,0 +1,36 @@
+Request
+POST https://fccdn1.k4n.cc/fc/wx_api/v1/GroupTicket/getMemberListAndNotice?lid2=255143 HTTP/1.1
+Host: fccdn1.k4n.cc
+Connection: keep-alive
+Content-Length: 12
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjI1NTE0Mywib2lkIjoiY2IwZDRiYjA2ODNhZmVmMWFiOGNlMzE4ZjdkNTZlMzMiLCJsaWQiOjAsInNpZGUiOiJ3eF9hcGkiLCJhdWQiOiIiLCJleHAiOjE3OTYwODc0NjQsImlhdCI6MTc5NjAxNTQ2NCwiaXNzIjoiIiwianRpIjoiZjk2NDFmODM4ZWVmYTAxMzZhMTczYTY5OTAwMmZjMjciLCJuYmYiOjE3OTYwMTU0NjQsInN1YiI6IiJ9.4-s9jRSwX1iPuG4R0CzuuuSiqZ72oNQrxqXwb4x-dOA
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2542035) XWEB/26134
+xweb_xhr: 1
+Content-Type: application/json;charset:utf-8;
+Accept: */*
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Mode: cors
+Sec-Fetch-Dest: empty
+Referer: https://servicewechat.com/wxffa42ecd6c0e693d/78/page-frame.html
+Accept-Encoding: gzip, deflate, br
+Accept-Language: zh-CN,zh;q=0.9
+
+
+{"gid":"58"}
+
+--------------------------------------------------------
+
+Response
+HTTP/1.1 200
+Date: Mon, 30 Nov 2026 05:42:06 GMT
+Content-Type: application/json; charset=utf-8
+Connection: keep-alive
+Vary: Accept-Encoding
+Vary: Accept-Encoding
+Content-Encoding: gzip
+X-Via-JSL: b0c367f,-
+Set-Cookie: __jsluid_s=0a9b1bb1a4ea09ae775a43f7b4ffb60a; max-age=31536000; path=/; HttpOnly; SameSite=None; secure
+X-Cache: bypass
+Content-Length: 76
+
+{"code":0,"data":[],"msg":"不在销售时间内！"}

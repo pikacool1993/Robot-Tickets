@@ -50,11 +50,12 @@ watch(() => matchSettings.value || seasonSaleSettings.value || !!businessSetting
 const statusLabel: Record<string, string> = { enabled: '启用', disabled: '禁用', locked: '锁定', suspended: '暂停' }
 const navigation = [
   { to: '/admin/agents', label: '代理商管理', icon: 'agents' },
-  { to: '/admin/orders', label: '订单列表', icon: 'orders' },
+  { to: '/admin/orders', label: '单场票订单', icon: 'orders' },
+  { to: '/admin/orders/season', label: '套票订单', icon: 'orders' },
   { to: '/admin/orders/ip-stats', label: '订单 IP 分布', icon: 'chart' },
   { to: '/admin/tools/match-detail', label: '比赛详情查询', icon: 'tools' },
 ]
-const pageTitle = computed(() => route.path === '/admin/tools/match-detail' ? '比赛详情查询' : route.path === '/admin/orders/ip-stats' ? '成功订单 IP 分布' : route.path === '/admin/orders' ? '订单列表' : route.name === 'terminal-tasks' ? '终端任务' : route.params.agentId ? '代理商详情' : '代理商管理')
+const pageTitle = computed(() => route.path === '/admin/tools/match-detail' ? '比赛详情查询' : route.path === '/admin/orders/ip-stats' ? '成功订单 IP 分布' : route.path === '/admin/orders/season' ? '套票订单' : route.path === '/admin/orders' ? '单场票订单' : route.name === 'terminal-tasks' ? '终端任务' : route.params.agentId ? '代理商详情' : '代理商管理')
 async function run(action: () => Promise<any>) { error.value = ''; loading.value = true; try { return await action() } catch (e: any) { if (e.status === 401) { logout(); error.value = '会话已过期，请重新登录' } else error.value = e.message || '请求失败' } finally { loading.value = false } }
 async function login() { const admin = await run(() => api.login(loginForm.value.username, loginForm.value.password)); if (admin) { username.value = admin.username; loggedIn.value = true; await router.push('/admin/agents'); await loadAgents(); void loadMatch() } }
 async function loadAgents() { const data = await run(() => api.agents()); if (data) { agents.value = Array.isArray(data) ? data : data.items || []; resetCountdown() } }
@@ -160,12 +161,12 @@ onMounted(async () => { refreshTimer = setInterval(() => { if (Date.now() >= ref
     <div class="brand"><span class="brand-mark"><AdminIcon name="brand" /></span><div><strong>ROBOT</strong><small>业务管理控制台</small></div></div>
     <div class="nav-caption">工作空间</div>
     <nav aria-label="主导航">
-      <RouterLink v-for="item in navigation" :key="item.to" :to="item.to" :class="{ active: item.to === '/admin/agents' ? route.path.startsWith(item.to) : route.path === item.to }"><AdminIcon :name="item.icon" /><span>{{ item.label }}</span><span class="nav-indicator"></span></RouterLink>
+      <RouterLink v-for="item in navigation" :key="item.to" :to="item.to" :class="{ active: item.to === '/admin/agents' ? route.path.startsWith(item.to) : item.to === '/admin/orders' ? route.path === item.to : route.path === item.to }"><AdminIcon :name="item.icon" /><span>{{ item.label }}</span><span class="nav-indicator"></span></RouterLink>
     </nav>
     <div class="sidebar-footer"><span class="console-dot"></span>ROBOT 管理平台</div>
   </aside>
   <section class="content">
-    <header class="admin-header"><div class="page-heading"><span class="page-eyebrow">管理控制台 <span>/</span> {{ route.path.startsWith('/admin/tools') ? '工具' : route.path.startsWith('/admin/orders') ? '订单管理' : '代理商管理' }}</span><h1>{{ pageTitle }}</h1></div><div class="account"><span class="account-avatar"><AdminIcon name="user" /></span><span class="account-name">{{ username }}<small>管理员</small></span><button class="logout-button" aria-label="退出登录" @click="logout"><AdminIcon name="logout" /><span>退出</span></button></div></header><div v-if="error" class="alert">{{ error }}</div><AdminOrders v-if="route.path === '/admin/orders'" /><OrderIPStats v-else-if="route.path === '/admin/orders/ip-stats'" /><MatchDetailTool v-else-if="route.path === '/admin/tools/match-detail'" /><TerminalTaskPage v-else-if="route.name === 'terminal-tasks'" :key="`${route.params.agentId}:${route.params.instance}`" />
+    <header class="admin-header"><div class="page-heading"><span class="page-eyebrow">管理控制台 <span>/</span> {{ route.path.startsWith('/admin/tools') ? '工具' : route.path.startsWith('/admin/orders') ? '订单管理' : '代理商管理' }}</span><h1>{{ pageTitle }}</h1></div><div class="account"><span class="account-avatar"><AdminIcon name="user" /></span><span class="account-name">{{ username }}<small>管理员</small></span><button class="logout-button" aria-label="退出登录" @click="logout"><AdminIcon name="logout" /><span>退出</span></button></div></header><div v-if="error" class="alert">{{ error }}</div><AdminOrders v-if="route.path === '/admin/orders'" kind="match" /><AdminOrders v-else-if="route.path === '/admin/orders/season'" kind="season" /><OrderIPStats v-else-if="route.path === '/admin/orders/ip-stats'" /><MatchDetailTool v-else-if="route.path === '/admin/tools/match-detail'" /><TerminalTaskPage v-else-if="route.name === 'terminal-tasks'" :key="`${route.params.agentId}:${route.params.instance}`" />
 <section v-else-if="!selected" class="agent-list-page">
   <section class="match-card"><div class="match-card-info"><small v-if="currentMatch?.name">当前比赛</small><h2>{{ currentMatch?.name || '尚未设置当前比赛' }}</h2><p v-if="matchError" role="alert">{{ matchError }}</p><p v-else-if="currentMatch?.id">场次 ID：{{ currentMatch.id }} · {{ currentMatch.enabled ? '已启用' : '未启用' }}</p></div><button @click="matchSettings = true">{{ currentMatch?.id ? '配置当前比赛' : '设置比赛' }} →</button><button type="button" @click="seasonSaleSettings = true">配置套票开售 →</button></section>
   <section class="panel"><div class="toolbar"><h2>代理商列表</h2><button @click="showCreate = true">＋ 创建代理商</button></div>

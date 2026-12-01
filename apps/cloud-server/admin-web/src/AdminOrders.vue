@@ -4,10 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from './api.ts'
 
 interface OrderViewer { name: string; phone: string }
-interface CloudOrder { notified: boolean; order_ip?: string; id: number; agent_name: string; client_number: string; task_id: number; order_id: string; match_id: string; match_name: string; seats: { tier: string; row: number; seat: number; price?: string }[]; created_at: string; payment_deadline: string | null; simulated: boolean; viewers: OrderViewer[] }
+interface CloudOrder { notified: boolean; order_ip?: string; id: number; agent_name: string; client_number: string; task_id: number; order_id: string; match_id: string; match_name: string; tiers?: string[]; seats: { tier: string; row: number; seat: number; price?: string }[]; created_at: string; payment_deadline: string | null; simulated: boolean; viewers: OrderViewer[] }
+const props = withDefaults(defineProps<{ kind?: 'match' | 'season' }>(), { kind: 'match' })
 const route = useRoute(), router = useRouter()
 const queryString = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
-const initialFilters = () => ({ agent_id: queryString('agent_id'), client_number: queryString('client_number'), match_id: queryString('match_id') })
+const orderType = computed(() => props.kind)
+const ordersPath = computed(() => orderType.value === 'season' ? '/admin/orders/season' : '/admin/orders')
+const pageHeading = computed(() => orderType.value === 'season' ? '套票订单' : '单场票订单')
+const initialFilters = () => ({ order_type: orderType.value, agent_id: queryString('agent_id'), client_number: queryString('client_number'), match_id: queryString('match_id') })
 const agents = ref<{ id: string; name: string }[]>([])
 const orders = ref<(CloudOrder & { viewerNames: string })[]>([])
 const total = ref(0)
@@ -38,11 +42,11 @@ async function search(apply = false) {
       viewerNames: (order.viewers || []).map(viewer => viewer.name).join(' ')
     }))
     total.value = data.total || 0
-    await router.replace({ path: '/admin/orders', query: query() })
+    await router.replace({ path: ordersPath.value, query: query() })
   } catch (e) { error.value = e instanceof Error ? e.message : '订单查询失败' }
   finally { loading.value = false }
 }
-function clear() { filters.value = { agent_id: '', client_number: '', match_id: '' }; void search(true) }
+function clear() { filters.value = { order_type: orderType.value, agent_id: '', client_number: '', match_id: '' }; void search(true) }
 function resize() { page.value = 1; void search() }
 function openRoster() { void router.push({ path: '/admin/orders/viewers', query: query() }) }
 async function togglePhones(order: CloudOrder) {
@@ -100,10 +104,10 @@ async function deleteRecord(order:CloudOrder) {
 }
 async function deleteAllRecords() {
  if(loading.value || hasPendingAction.value) return
- if(!window.confirm('确认删除全部代理商、全部终端、全部场次的后台订单记录？当前筛选条件不限制删除范围。此操作不会取消票务订单，也不会删除客户端订单记录。')) return
+ if(!window.confirm(`确认删除全部${pageHeading.value}的后台订单记录？当前筛选条件不限制删除范围。此操作不会取消票务订单，也不会删除客户端订单记录。`)) return
  deletingAll.value=true;loading.value=true;error.value=''
  try {
-  const result=await api.deleteAllOrderRecords()
+  const result=await api.deleteAllOrderRecords(orderType.value)
   page.value=1
   visiblePhones.value={}
   loading.value=false
@@ -124,7 +128,7 @@ onMounted(() => {
     <form class="order-filters" @submit.prevent="search(true)">
       <label>代理商<select v-model="filters.agent_id"><option value="">全部代理商</option><option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.name }}</option></select></label>
       <label>终端编号<input v-model.trim="filters.client_number" placeholder="如 A01" /></label>
-      <label>场次（场次 ID）<input v-model.trim="filters.match_id" placeholder="输入场次 ID" /></label>
+      <label>{{ orderType === 'season' ? '开售信息' : '场次（场次 ID）' }}<input v-model.trim="filters.match_id" :placeholder="orderType === 'season' ? '输入套票开售标识' : '输入场次 ID'" /></label>
       <div class="order-filter-actions"><button type="submit" :disabled="loading">查询</button><button type="button" class="secondary" :disabled="loading" @click="clear">清除</button></div>
     </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -139,6 +143,7 @@ onMounted(() => {
           <div v-if="order.seats?.length">
             <div v-for="(seat, index) in order.seats" :key="index" class="order-line" :title="`${seat.tier} ${seat.row}排${seat.seat}座`">{{ seatText(seat) }}</div>
           </div>
+          <span v-else-if="order.match_id.startsWith('season:')">{{ order.tiers?.join('、') || '—' }}</span>
           <span v-else>座位未获取</span>
         </td>
         <td data-label="联系方式">
@@ -157,7 +162,7 @@ onMounted(() => {
           <span v-if="!order.viewers?.length">—</span>
         </td>
         <td data-label="出票时间" class="order-time">{{ stamp(order.created_at) }}</td>
-                <td data-label="场次"><strong class="match-name" :title="order.match_name">{{ order.match_name }}</strong><small>ID：{{ order.match_id }}</small></td>
+        <td data-label="场次"><strong class="match-name" :title="order.match_name">{{ order.match_name }}</strong><small>{{ order.match_id.startsWith('season:') ? '套票' : 'ID：' + order.match_id }}</small></td>
         <td data-label="订单信息"><strong class="order-number">{{ order.order_id }}</strong><span v-if="order.simulated" class="simulation-badge">模拟订单</span><small>任务 #{{ order.task_id }}</small><small>下单 IP：{{ order.order_ip === 'direct' ? '本机直连' : order.order_ip || '未知' }}</small></td>
         <td data-label="代理商 / 终端"><strong>{{ order.agent_name }}</strong><small>{{ order.client_number }}</small></td>
 <td data-label="删除"><button class="link delete-record" :disabled="loading || acting[order.id]" @click="deleteRecord(order)">删除</button></td>

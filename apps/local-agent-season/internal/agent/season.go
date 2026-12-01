@@ -16,9 +16,12 @@ import (
 type seasonRun struct {
 	Status          string                    `json:"status"`
 	Tier            *business.SeasonTierStock `json:"tier,omitempty"`
+	OrderID         string                    `json:"orderId,omitempty"`
 	cancel          context.CancelFunc
 	request         context.Context
 	authorizationID string
+	infoLoaded      bool
+	resumeAt        time.Time
 }
 type SaleSnapshot struct {
 	protocol.SeasonSale
@@ -91,6 +94,17 @@ func (s *Service) RefreshSeasonSale() error {
 		s.saleSynced = time.Time{}
 		return errors.New("无法同步云端套票开售配置")
 	}
+	previous := s.sale.SeasonSale
+	if previous.Name != response.Name || !previous.SaleAt.Equal(response.SaleAt) {
+		for id, run := range s.saleRuns {
+			if run.Status == "checking_stock" || run.Status == "sale_ready" || run.Status == "checking_members" {
+				if run.cancel != nil {
+					run.cancel()
+				}
+				s.saleRuns[id] = seasonRun{Status: "waiting"}
+			}
+		}
+	}
 	s.sale.SeasonSale = response.SeasonSale
 	s.saleSynced = end
 	s.saleOffset = time.UnixMilli(response.UnixMillis).Sub(start.Add(end.Sub(start) / 2))
@@ -121,7 +135,7 @@ func (s *Service) advanceSeasonLocked(now time.Time) {
 			s.advanceSeasonMaintenanceLocked(id, r, sale.Status)
 			continue
 		}
-		if r.Status != "waiting" && r.Status != "checking_stock" && r.Status != "sale_ready" {
+		if r.Status != "waiting" && r.Status != "checking_stock" && r.Status != "sale_ready" && r.Status != "checking_members" {
 			continue
 		}
 		switch sale.Status {
@@ -143,8 +157,11 @@ func (s *Service) advanceSeasonLocked(now time.Time) {
 	}
 }
 func (s *Service) requireSeasonStoppedLocked(id int64) error {
+	if s.seasonSubmitting[id] {
+		return errors.New("套票订单正在处理")
+	}
 	switch s.saleRuns[id].Status {
-	case "waiting", "checking_stock", "sale_ready", "maintenance", "maintenance_failed":
+	case "waiting", "checking_stock", "sale_ready", "checking_members", "maintenance", "maintenance_failed":
 		return errors.New("请先停止套票任务，再修改配置")
 	}
 	return nil
@@ -198,6 +215,10 @@ func (s *Service) advanceSeasonMaintenanceLocked(id int64, run seasonRun, saleSt
 }
 
 func (s *Service) startSeasonStockLocked(id int64) {
+	s.scheduleSeasonStockLocked(id, 0)
+}
+
+func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 	run := s.businessRuns[id]
 	if run == nil || run.session.Token == "" || run.session.UserID == "" || s.businessClient == nil {
 		s.finishSeasonStockLocked(id, seasonRun{Status: "stock_error"}, "业务会话未就绪，无法查询套票库存")
@@ -208,21 +229,55 @@ func (s *Service) startSeasonStockLocked(id int64) {
 		s.finishSeasonStockLocked(id, seasonRun{Status: "stock_error"}, "微信账号状态已变化，请刷新或重新授权")
 		return
 	}
-	var names []string
-	for _, task := range s.tasks.Snapshot().Tasks {
-		if task.ID == id {
-			names = task.TierNames
-			break
-		}
-	}
 	cfg, session, binding := s.session.BusinessConfig, run.session, run.binding
-	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
-	s.saleRuns[id] = seasonRun{Status: "checking_stock", cancel: cancel, request: ctx}
+	ctx, cancel := context.WithCancel(s.ctx)
+	previous := s.saleRuns[id]
+	infoLoaded := previous.infoLoaded
+	s.saleRuns[id] = seasonRun{Status: "checking_stock", cancel: cancel, request: ctx, infoLoaded: infoLoaded, resumeAt: previous.resumeAt}
 	s.businessWG.Add(1)
 	go func() {
 		defer s.businessWG.Done()
 		defer cancel()
-		stock, err := s.businessClient.SeasonStock(ippool.WithTask(ctx, id), cfg, session)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+		}
+		s.mu.Lock()
+		if s.saleRuns[id].request != ctx || s.requireTaskSession() != nil {
+			s.mu.Unlock()
+			return
+		}
+		if s.seasonSaleAtLocked(time.Now()).Status != "open" {
+			s.saleRuns[id] = seasonRun{Status: "waiting"}
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+		request, done := context.WithTimeout(ippool.WithTask(ctx, id), 20*time.Second)
+		var stock []business.SeasonTierStock
+		var err error
+		if !infoLoaded {
+			_, err = s.businessClient.SeasonInfo(request, cfg, session)
+			if err == nil {
+				s.mu.Lock()
+				if s.saleRuns[id].request == ctx {
+					run := s.saleRuns[id]
+					run.infoLoaded = true
+					s.saleRuns[id] = run
+				}
+				s.mu.Unlock()
+			}
+		}
+		if err == nil && request.Err() == nil {
+			stock, err = s.businessClient.SeasonStock(request, cfg, session)
+		}
+		requestErr := request.Err()
+		done()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.saleRuns[id].request != ctx || s.requireTaskSession() != nil {
@@ -233,17 +288,52 @@ func (s *Service) startSeasonStockLocked(id int64) {
 			s.finishSeasonStockLocked(id, seasonRun{Status: "stock_error"}, "微信账号状态已变化，无法选定套票档位")
 			return
 		}
-		if err != nil || ctx.Err() != nil {
-			s.finishSeasonStockLocked(id, seasonRun{Status: "stock_error"}, "实时套票库存查询失败")
+		if s.seasonSaleAtLocked(time.Now()).Status != "open" {
+			s.saleRuns[id] = seasonRun{Status: "waiting"}
 			return
 		}
-		tier := pickSeasonTier(names, stock, rand.Int64N)
-		if tier == nil {
-			s.finishSeasonStockLocked(id, seasonRun{Status: "no_stock"}, "所选套票档位暂无可用库存")
-			return
+		if err == nil && requestErr == nil {
+			s.deliverSeasonStockLocked(id, stock)
 		}
-		s.finishSeasonStockLocked(id, seasonRun{Status: "sale_ready", Tier: tier}, "已按实时库存抽中 "+tier.Name)
+		if s.saleRuns[id].request == ctx {
+			delay := time.Duration(300+rand.IntN(501)) * time.Millisecond
+			s.scheduleSeasonStockLocked(id, delay)
+		}
 	}()
+}
+
+func (s *Service) deliverSeasonStockLocked(source int64, stock []business.SeasonTierStock) {
+	hasStock := false
+	for _, tier := range stock {
+		if tier.Inventory > 0 && tier.ID > 0 {
+			hasStock = true
+			break
+		}
+	}
+	if !hasStock {
+		return
+	}
+	bindings := s.protocols.Bindings()
+	for _, task := range s.tasks.Snapshot().Tasks {
+		run := s.saleRuns[task.ID]
+		binding, ok := bindings[task.ID]
+		account := s.businessRuns[task.ID]
+		if run.Status != "checking_stock" || !run.infoLoaded || time.Now().Before(run.resumeAt) || !ok || binding.Status != "alive" || binding.Paused ||
+			account == nil || account.session.Token == "" || account.session.UserID == "" || !sameBinding(binding, account.binding) {
+			continue
+		}
+		tier := pickSeasonTier(task.TierNames, stock, rand.Int64N)
+		if tier == nil {
+			continue
+		}
+		run.cancel()
+		origin := "其他任务库存"
+		if task.ID == source {
+			origin = "实时查询"
+		}
+		s.finishSeasonStockLocked(task.ID, seasonRun{Status: "sale_ready", Tier: tier, infoLoaded: true}, "套票档位匹配成功："+tier.Name+" · "+origin)
+		s.startSeasonOrderLocked(task, *tier, account)
+	}
 }
 
 func (s *Service) finishSeasonStockLocked(id int64, run seasonRun, message string) {
@@ -291,6 +381,24 @@ func (s *Service) SaveSeasonSelection(id int64, tiers, names []string) error {
 	}
 	return s.tasks.SaveSelection(id, tiers, names)
 }
+
+func (s *Service) PrepareSeasonRepurchase(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return err
+	}
+	run := s.saleRuns[id]
+	if run.Status != "order_created" || run.OrderID == "" || s.seasonSubmitting[id] {
+		return errors.New("当前任务没有可再次购票的成功订单")
+	}
+	if err := s.tasks.AppendLog(id, "info", "已准备再次购票，请手动启动"); err != nil {
+		return err
+	}
+	s.saleRuns[id] = seasonRun{Status: "stopped"}
+	return nil
+}
+
 func (s *Service) StartSeasonTasks(id int64) (StartResult, error) {
 	// Refresh immediately before arming; an old successful refresh must not authorize a new start.
 	syncErr := s.RefreshSeasonSale()
@@ -312,6 +420,15 @@ func (s *Service) StartSeasonTasks(id int64) (StartResult, error) {
 		}
 		found = true
 		if s.requireSeasonStoppedLocked(t.ID) != nil {
+			continue
+		}
+		if run := s.saleRuns[t.ID]; run.Status == "order_created" {
+			if id != 0 {
+				result.Skipped[t.ID] = "请先点击「再次购票」"
+			}
+			continue
+		} else if run.Status == "order_save_error" {
+			result.Skipped[t.ID] = "套票订单已创建"
 			continue
 		}
 		if reason := seasonStartIssue(t, view.Catalog, view.ConfigError, status); reason != "" {
@@ -373,6 +490,12 @@ func (s *Service) StopSeasonTasks(id int64) error {
 	}
 	for taskID := range s.saleRuns {
 		if (id == 0 || id == taskID) && s.requireSeasonStoppedLocked(taskID) != nil {
+			if s.seasonSubmitting[taskID] {
+				run := s.saleRuns[taskID]
+				run.Status = "stopping_order"
+				s.saleRuns[taskID] = run
+				continue
+			}
 			if cancel := s.saleRuns[taskID].cancel; cancel != nil {
 				cancel()
 			}

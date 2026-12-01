@@ -14,6 +14,9 @@ import (
 type businessAPI interface {
 	Close()
 	SeasonStock(context.Context, business.Config, business.Session) ([]business.SeasonTierStock, error)
+	SeasonInfo(context.Context, business.Config, business.Session) (business.SeasonInfo, error)
+	SeasonMembers(context.Context, business.Config, business.Session, int64) ([]business.SeasonMember, error)
+	CreateSeasonOrder(context.Context, business.Config, business.Session, int64, []business.SeasonMember, business.SeasonOrderAddress, time.Time) (business.SeasonOrderResult, error)
 	RefreshWithLogin(context.Context, business.Config, string, business.Session, func(context.Context) (string, error), func(string, string), func(business.Session)) (business.Session, []business.Person, error)
 }
 
@@ -86,6 +89,9 @@ func (s *Service) RefreshReferencePeople(id int64) error {
 	defer s.mu.Unlock()
 	if err := s.requireTaskSession(); err != nil {
 		return err
+	}
+	if s.seasonSubmitting[id] {
+		return errors.New("套票订单正在提交，请稍候")
 	}
 	if s.protocols == nil {
 		return errors.New("协议服务未初始化")

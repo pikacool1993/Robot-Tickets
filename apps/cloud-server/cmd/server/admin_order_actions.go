@@ -38,7 +38,8 @@ func (s *Server) deleteAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Confirm bool `json:"confirm"`
+		Confirm   bool   `json:"confirm"`
+		OrderType string `json:"order_type"`
 	}
 	if !s.adminRequest(w, r, s.adminKeyID, &in) {
 		return
@@ -47,19 +48,30 @@ func (s *Server) deleteAllAdminOrders(w http.ResponseWriter, r *http.Request) {
 		s.adminFailure(w, 400, s.adminKeyID, "confirmation_required", "请确认删除全部后台订单记录")
 		return
 	}
+	if in.OrderType == "" {
+		in.OrderType = "match"
+	}
+	if in.OrderType != "match" && in.OrderType != "season" {
+		s.adminFailure(w, 400, s.adminKeyID, "invalid_input", "Invalid order type")
+		return
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		s.adminFailure(w, 500, s.adminKeyID, "internal_error", "删除失败")
 		return
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(r.Context(), "UPDATE agent_orders SET admin_deleted_at=NOW(6) WHERE admin_deleted_at IS NULL")
+	orderFilter := "match_id NOT LIKE 'season:%'"
+	if in.OrderType == "season" {
+		orderFilter = "match_id LIKE 'season:%'"
+	}
+	result, err := tx.ExecContext(r.Context(), "UPDATE agent_orders SET admin_deleted_at=NOW(6) WHERE admin_deleted_at IS NULL AND "+orderFilter)
 	var count int64
 	if err == nil {
 		count, err = result.RowsAffected()
 	}
 	if err == nil {
-		_, err = tx.ExecContext(r.Context(), "INSERT INTO audit_events(actor_type,actor_admin_id,event_type,source_ip,result,details) VALUES('admin',?,'all_order_records_deleted',?,'success',?)", admin, clientIP(r), jsonBytes(map[string]any{"deleted": count, "scope": "all"}))
+		_, err = tx.ExecContext(r.Context(), "INSERT INTO audit_events(actor_type,actor_admin_id,event_type,source_ip,result,details) VALUES('admin',?,'all_order_records_deleted',?,'success',?)", admin, clientIP(r), jsonBytes(map[string]any{"deleted": count, "scope": in.OrderType}))
 	}
 	if err == nil {
 		err = tx.Commit()

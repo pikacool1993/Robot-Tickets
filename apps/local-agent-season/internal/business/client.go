@@ -129,13 +129,14 @@ func IsCodeExpired(err error) bool {
 }
 
 type Client struct {
-	http  *http.Client
-	base  string
-	delay time.Duration
+	http      *http.Client
+	base      string
+	orderBase string
+	delay     time.Duration
 }
 
 func NewClient() *Client {
-	return &Client{http: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, base: N1, delay: 5 * time.Second}
+	return &Client{http: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, base: N1, orderBase: seasonOrderHost, delay: 5 * time.Second}
 }
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 func Retry(ctx context.Context, delay time.Duration, action func() error) error {

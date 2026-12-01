@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,8 +41,48 @@ type testSeasonStock struct {
 	businessAPI
 }
 
+type testSeasonRetry struct {
+	testSeasonStock
+	inventoryCalls int
+	orderCalls     int
+}
+
+func (m *testSeasonRetry) SeasonStock(ctx context.Context, cfg business.Config, session business.Session) ([]business.SeasonTierStock, error) {
+	m.inventoryCalls++
+	return m.testSeasonStock.SeasonStock(ctx, cfg, session)
+}
+
+func (m *testSeasonRetry) CreateSeasonOrder(_ context.Context, _ business.Config, _ business.Session, _ int64, _ []business.SeasonMember, _ business.SeasonOrderAddress, _ time.Time) (business.SeasonOrderResult, error) {
+	m.orderCalls++
+	if m.orderCalls == 1 {
+		return business.SeasonOrderResult{StockShortage: true, RetryAfter: time.Millisecond}, errors.New("库存不足")
+	}
+	if m.orderCalls == 2 {
+		return business.SeasonOrderResult{RetryAfter: time.Millisecond}, context.DeadlineExceeded
+	}
+	if m.orderCalls == 4 {
+		return business.SeasonOrderResult{ID: "second-test-order"}, nil
+	}
+	return business.SeasonOrderResult{ID: "test-order"}, nil
+}
+
 func (testSeasonStock) RefreshWithLogin(context.Context, business.Config, string, business.Session, func(context.Context) (string, error), func(string, string), func(business.Session)) (business.Session, []business.Person, error) {
 	return business.Session{Token: "test-ticket-token", UserID: "1"}, nil, nil
+}
+
+func (testSeasonStock) SeasonInfo(context.Context, business.Config, business.Session) (business.SeasonInfo, error) {
+	return business.SeasonInfo{Title: "测试套票"}, nil
+}
+
+func (testSeasonStock) SeasonMembers(context.Context, business.Config, business.Session, int64) ([]business.SeasonMember, error) {
+	return []business.SeasonMember{
+		{Person: business.Person{ID: "1", Name: "张三", Self: true}},
+		{Person: business.Person{ID: "2", Name: "李四"}},
+	}, nil
+}
+
+func (testSeasonStock) CreateSeasonOrder(context.Context, business.Config, business.Session, int64, []business.SeasonMember, business.SeasonOrderAddress, time.Time) (business.SeasonOrderResult, error) {
+	return business.SeasonOrderResult{ID: "test-order"}, nil
 }
 
 func (testSeasonStock) SeasonStock(context.Context, business.Config, business.Session) ([]business.SeasonTierStock, error) {
@@ -75,6 +116,67 @@ func TestPickSeasonTierWeights(t *testing.T) {
 		return 0
 	}); tier != nil {
 		t.Fatalf("unexpected tier %+v", tier)
+	}
+}
+
+func TestSeasonStockBroadcastMatchesOtherMonitoringTask(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "season-ticket-catalog.json"),
+		[]byte("{\"season\":2026,\"tiers\":[{\"name\":\"A\"},{\"name\":\"S\"}]}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskStore, err := tasks.New(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings := map[int64]protocols.Binding{}
+	s := &Service{
+		tasks: taskStore, protocols: testSeasonBindings{bindings: bindings},
+		saleRuns: map[int64]seasonRun{}, businessRuns: map[int64]*businessRun{},
+	}
+	ids := []int64{}
+	requests := map[int64]context.Context{}
+	for _, setup := range []struct{ tier, status string }{
+		{"S", "checking_stock"}, {"A", "checking_stock"}, {"A", "stopped"}, {"A", "maintenance"},
+	} {
+		task, err := taskStore.Create()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := taskStore.SaveSelection(task.ID, []string{setup.tier}, []string{"甲", "乙"}); err != nil {
+			t.Fatal(err)
+		}
+		binding := protocols.Binding{Protocol: "wechat", Status: "alive", Generation: setup.status}
+		bindings[task.ID] = binding
+		s.businessRuns[task.ID] = &businessRun{binding: binding, session: business.Session{Token: "test", UserID: "1"}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		requests[task.ID] = ctx
+		s.saleRuns[task.ID] = seasonRun{Status: setup.status, cancel: cancel, request: ctx, infoLoaded: true}
+		ids = append(ids, task.ID)
+	}
+	stock := []business.SeasonTierStock{{ID: 56, Name: "S"}, {ID: 57, Name: "A", Inventory: 3}}
+	s.deliverSeasonStockLocked(ids[0], stock)
+	picked := s.saleRuns[ids[1]]
+	if picked.Status != "member_error" || picked.Tier != nil || requests[ids[1]].Err() == nil {
+		t.Fatalf("receiver should match broadcast and cancel its own wait or query: %+v", picked)
+	}
+	if s.saleRuns[ids[0]].Status != "checking_stock" || requests[ids[0]].Err() != nil ||
+		s.saleRuns[ids[2]].Status != "stopped" || s.saleRuns[ids[3]].Status != "maintenance" {
+		t.Fatalf("broadcast affected tasks that could not accept it: %+v", s.saleRuns)
+	}
+	stock[1].ID = 61
+	s.deliverSeasonStockLocked(ids[0], stock)
+	if s.saleRuns[ids[1]].Status != "member_error" {
+		t.Fatal("another broadcast replaced an already matched tier")
 	}
 }
 
@@ -114,8 +216,9 @@ func TestSeasonBatchReadinessAndCloudReschedule(t *testing.T) {
 	key := bytes.Repeat([]byte{9}, 32)
 	keys := protocol.Keyring{"client-v1": key}
 	started := time.Now()
-	responses := make(chan protocol.SeasonSaleSnapshot, 3)
-	for _, saleAt := range []time.Time{started.Add(time.Minute), started.Add(2 * time.Minute), started.Add(-time.Minute)} {
+	openAt := started.Add(-time.Minute)
+	responses := make(chan protocol.SeasonSaleSnapshot, 5)
+	for _, saleAt := range []time.Time{started.Add(time.Minute), started.Add(2 * time.Minute), openAt, openAt, openAt} {
 		responses <- protocol.SeasonSaleSnapshot{SeasonSale: protocol.SeasonSale{Name: "测试套票", Enabled: true, SaleAt: saleAt}, UnixMillis: started.UnixMilli()}
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +249,9 @@ func TestSeasonBatchReadinessAndCloudReschedule(t *testing.T) {
 	}
 	defer client.Close()
 	s := &Service{ctx: context.Background(), client: client, session: &cloud.Session{Token: "test-token", ExpiresAt: started.Add(time.Hour)}, state: State{LoggedIn: true, AuthProtocol: "wechat"}, tasks: taskStore, protocols: testSeasonBindings{bindings: map[int64]protocols.Binding{configured.ID: b}}, saleRuns: map[int64]seasonRun{}}
-	s.businessClient = testSeasonStock{}
+	mockBusiness := &testSeasonRetry{}
+	s.businessClient = mockBusiness
+	s.store = db
 	s.businessRuns = map[int64]*businessRun{
 		configured.ID: {binding: b, cancel: func() {}, session: business.Session{Token: "test-ticket-token", UserID: "1"}},
 	}
@@ -189,14 +294,41 @@ func TestSeasonBatchReadinessAndCloudReschedule(t *testing.T) {
 	s.businessWG.Wait()
 	view, err = s.TaskView()
 	picked := view.Runs[configured.ID]
-	if err != nil || picked.Status != "sale_ready" || picked.Tier == nil || picked.Tier.ID != 99 || picked.Tier.Name != "A" {
+	if err != nil || picked.Status != "order_created" || picked.Tier == nil || picked.Tier.ID != 99 || picked.Tier.Name != "A" {
 		t.Fatalf("task did not reach sale boundary: %+v, %v", view.Runs, err)
 	}
-	if err := s.StopSeasonTasks(configured.ID); err != nil {
+	if mockBusiness.inventoryCalls != 3 || mockBusiness.orderCalls != 3 {
+		t.Fatalf("each failed order must return through live inventory: inventory=%d orders=%d", mockBusiness.inventoryCalls, mockBusiness.orderCalls)
+	}
+	orders, err := s.GetSeasonOrders()
+	if err != nil || len(orders) != 1 || orders[0].ID != "test-order" || !reflect.DeepEqual(orders[0].ViewerNames, names) {
+		t.Fatalf("order wasn't saved: %+v, %v", orders, err)
+	}
+	result, err = s.StartSeasonTasks(0)
+	if err != nil || len(result.Started) != 0 || s.saleRuns[configured.ID].Status != "order_created" {
+		t.Fatalf("batch start restarted a successful task: %+v, %v", result, err)
+	}
+	if err := s.PrepareSeasonRepurchase(configured.ID); err != nil {
 		t.Fatal(err)
+	}
+	if run := s.saleRuns[configured.ID]; run.Status != "stopped" || run.OrderID != "" || run.Tier != nil {
+		t.Fatalf("repurchase did not clear the previous execution: %+v", run)
 	}
 	if err := s.SaveSeasonSelection(configured.ID, []string{"A"}, names); err != nil {
 		t.Fatalf("stopped task should be editable: %v", err)
+	}
+	result, err = s.StartSeasonTasks(configured.ID)
+	if err != nil || !reflect.DeepEqual(result.Started, []int64{configured.ID}) {
+		t.Fatalf("repurchase could not start: %+v, %v", result, err)
+	}
+	s.businessWG.Wait()
+	orders, err = s.GetSeasonOrders()
+	orderIDs := make(map[string]bool, len(orders))
+	for _, order := range orders {
+		orderIDs[order.ID] = true
+	}
+	if err != nil || len(orders) != 2 || !orderIDs["second-test-order"] || !orderIDs["test-order"] {
+		t.Fatalf("repurchase did not preserve both orders: %+v, %v", orders, err)
 	}
 	s.resetSaleLocked()
 	bindings := s.protocols.Bindings()

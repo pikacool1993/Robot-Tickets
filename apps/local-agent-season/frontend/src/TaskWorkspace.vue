@@ -2,18 +2,21 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { backend, type AddressForm, type AuthAttempt, type IPPoolView, type Person, type State, type Task, type TaskView } from './bridge'
 import ScanAuthorization from './ScanAuthorization.vue'
+import SeasonOrders from './SeasonOrders.vue'
 import IPPoolPanel from './IPPoolPanel.vue'
 import SeasonSalePanel from './SeasonSalePanel.vue'
 import TaskToast from './TaskToast.vue'
+import OrderAlarm from './OrderAlarm.vue'
 import { confirmDialog } from './dialogKeyboard'
 
-const props = defineProps<{ state: State; page: 'tasks' | 'ips' }>()
+const props = defineProps<{ state: State; page: 'tasks' | 'orders' | 'ips' }>()
 const view = ref<TaskView>()
 const salePanel = ref<InstanceType<typeof SeasonSalePanel>>()
 const ipBindings = ref<IPPoolView['bindings']>({})
 const copyNotice = ref(''), notice = ref('')
 const tierSaveFailed = ref(false)
-const canRefresh = (task: Task) => task.protocolStatus === 'alive' && task.businessStatus !== 'loading'
+const submitting = (id: number) => ['submitting_order', 'stopping_order'].includes(run(id) || '')
+const canRefresh = (task: Task) => !submitting(task.id) && task.protocolStatus === 'alive' && task.businessStatus !== 'loading'
 const safeImage = computed(() => /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(attempt.value?.image || '') ? attempt.value!.image : '')
 function ipLabel(id: number) {
  const exits = ipBindings.value[id]
@@ -47,6 +50,22 @@ const active = computed(() => view.value?.tasks.find(t => t.id === activeID.valu
 const personDetails = ref(new Map<string, Person>())
 const personLoading = ref(new Set<string>())
 let detailGeneration = 0
+const logList = ref<HTMLElement | null>(null)
+const logAtTop = ref(true), newLogs = ref(false)
+
+function showNewLogs() { if (logList.value) logList.value.scrollTop = 0; logAtTop.value = true; newLogs.value = false }
+function updateView(data: TaskView) {
+ const old = view.value?.tasks.find(task => task.id === activeID.value)?.latest?.at
+ const scroll = logList.value?.scrollTop || 0
+ const oldHeight = logList.value?.scrollHeight || 0
+ view.value = data
+ const latest = data.tasks.find(task => task.id === activeID.value)?.latest?.at
+ if (panel.value === 'logs' && old !== latest) {
+  if (logAtTop.value) void nextTick(showNewLogs)
+  else { newLogs.value = true; void nextTick(() => { if (logList.value) logList.value.scrollTop = scroll + logList.value.scrollHeight - oldHeight }) }
+ }
+}
+function onLogScroll() { logAtTop.value = (logList.value?.scrollTop || 0) < 12; if (logAtTop.value) newLogs.value = false }
 
 function clearPersonDetails() {
  detailGeneration++
@@ -105,12 +124,17 @@ const missing = computed(() => {
  return names.value.map(n => n.trim()).filter(n => n && !known.has(n))
 })
 const run = (id: number) => view.value?.runs[id]?.status
-const locked = (id: number) => ['waiting','checking_stock','sale_ready','maintenance','maintenance_failed'].includes(run(id) || '')
+const locked = (id: number) => ['waiting','checking_stock','sale_ready','checking_members','submitting_order','stopping_order','maintenance','maintenance_failed'].includes(run(id) || '')
 function status(t: Task) {
  if (run(t.id) === 'waiting') return '等待开售'
- if (run(t.id) === 'checking_stock') return '正在查询库存'
+ if (run(t.id) === 'checking_stock') return '库存监控中'
+ if (run(t.id) === 'checking_members') return '正在核对观演人'
+ if (run(t.id) === 'submitting_order') return '正在创建订单'
+ if (run(t.id) === 'stopping_order') return '正在等待下单结果'
+ if (run(t.id) === 'order_created') return '待支付'
+ if (run(t.id) === 'order_save_error') return '订单保存失败'
+ if (run(t.id) === 'member_error') return '观演人需处理'
  if (run(t.id) === 'sale_ready') return '已抽中档位'
- if (run(t.id) === 'no_stock') return '所选档位暂无库存'
  if (run(t.id) === 'stock_error') return '查询库存失败'
  if (run(t.id) === 'maintenance') return '维护中'
  if (run(t.id) === 'maintenance_failed') return '维护失败'
@@ -128,7 +152,7 @@ async function refresh() {
  if (polling) return
  polling = true
  try {
-  view.value = await backend().GetTasks()
+  updateView(await backend().GetTasks())
   now.value = Date.now()
   if (dialog.value?.open && panel.value === 'auth' && attempt.value && !['failed','confirmed','cancelled','expired','timeout'].includes(attempt.value.status)) {
    const id = activeID.value
@@ -146,6 +170,7 @@ async function action(fn: () => Promise<unknown>, inDialog = false) {
 }
 async function open(t: Task, mode: typeof panel.value) {
  clearPersonDetails()
+ newLogs.value = false; logAtTop.value = true
  activeID.value = t.id; panel.value = mode; dialogError.value = ''; attempt.value = undefined
  copyNotice.value = ''; tierSaveFailed.value = false
  picked.value = [...(t.tierNames || [])]
@@ -210,10 +235,20 @@ function launch(id: number) {
  result.value = undefined
  return action(async () => { result.value = await backend().StartSeasonTasks(id) })
 }
+function toggleTask(task: Task) {
+ if (run(task.id) === 'order_created') {
+  return action(async () => {
+   await backend().PrepareSeasonRepurchase(task.id)
+   if (result.value) delete result.value.skipped[task.id]
+  })
+ }
+ if (locked(task.id)) return action(() => backend().StopSeasonTasks(task.id))
+ return launch(task.id)
+}
 function taskTone(t: Task) {
- if (['no_stock', 'stock_error', 'maintenance_failed'].includes(run(t.id) || '') || result.value?.skipped[t.id] || ['需重新授权', '需处理', '待配置'].includes(status(t))) return 'warning'
+ if (['stock_error', 'maintenance_failed', 'member_error', 'order_save_error'].includes(run(t.id) || '') || result.value?.skipped[t.id] || ['需重新授权', '需处理', '待配置'].includes(status(t))) return 'warning'
  if (locked(t.id) || ['检查中', '准备中', '待就绪'].includes(status(t))) return 'pending'
- return status(t) === '已就绪' ? 'ready' : 'neutral'
+ return ['已就绪', '待支付'].includes(status(t)) ? 'ready' : 'neutral'
 }
 onMounted(() => {
  void refresh().catch(e => { error.value = message(e) })
@@ -228,6 +263,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
   <main class="tw" aria-label="任务工作台">
     <Teleport v-if="page === 'tasks'" to="body">
       <div class="task-toast-stack" role="region" aria-label="客户端通知">
+        <OrderAlarm />
         <TaskToast :message="notice" />
         <TaskToast :message="error" warning />
         <TaskToast :message="view?.configError || ''" warning />
@@ -240,6 +276,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
       </div>
     </Teleport>
     <IPPoolPanel v-if="page === 'ips'" />
+    <SeasonOrders v-else-if="page === 'orders'" />
     <section v-else class="tw-body">
       <section class="tw-task-controls" aria-label="任务操作">
         <SeasonSalePanel ref="salePanel" :sale="view?.sale" :auto-refresh="view?.autoRefresh" :busy="busy" @settings-saved="reload()" @sync="action(() => backend().RefreshSeasonSale())">
@@ -253,7 +290,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
               </div>
             </div>
             <div class="tw-task-actions" role="group" aria-label="任务批量操作">
-              <button :disabled="busy || !view?.tasks.some(t => !locked(t.id))" title="检查全部任务，不受搜索过滤影响" @click="launch(0)">全部启动</button>
+              <button :disabled="busy || !view?.tasks.some(t => !locked(t.id) && !['order_created', 'order_save_error'].includes(run(t.id) || ''))" title="检查全部任务，不受搜索过滤影响" @click="launch(0)">全部启动</button>
               <button :disabled="busy || !view?.tasks.some(t => locked(t.id))" @click="action(() => backend().StopSeasonTasks(0))">全部停止</button>
               <button :disabled="busy || !view?.tasks.some(canRefresh)" @click="refreshAll">全部刷新</button>
               <button :disabled="busy || !view?.tasks.length" title="全部任务随机切换 IP" aria-label="全部任务随机切换 IP" @click="switchIP(0)">切换IP</button>
@@ -282,7 +319,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <div class="tw-account-title"><strong :title="task.wechatNickname">{{ task.wechatNickname || (task.protocolStatus ? '已绑定账号' : '尚未授权') }}</strong></div>
             <span class="tw-ip-exits" :title="ipLabel(task.id)">{{ ipLabel(task.id) }}</span>
             <div class="tw-account-badges">
-              <span class="tw-status" :title="result?.skipped[task.id] || (task.paused && task.protocolStatus === 'alive' ? '点击刷新可恢复业务维护' : task.businessMessage)"><span class="tw-status-dot" aria-hidden="true"></span>{{ status(task) }}</span>
+              <span class="tw-status" :title="result?.skipped[task.id] || view?.runs[task.id]?.orderId || (task.paused && task.protocolStatus === 'alive' ? '点击刷新可恢复业务维护' : task.businessMessage)"><span class="tw-status-dot" aria-hidden="true"></span>{{ status(task) }}</span>
               <span class="tw-account-connection">
                 <span class="tw-account-state" :class="{ online: task.protocolStatus === 'alive' }">{{ task.protocolStatus === 'alive' ? '微信在线' : task.protocolStatus === 'expired' ? '授权失效' : task.protocolStatus ? '微信待检查' : '未绑定微信' }}</span>
                 <span class="tw-account-protocol">{{ state.authProtocol === 'yyb' ? 'YYB' : '微信协议' }}</span>
@@ -309,9 +346,9 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <span v-else>暂无操作日志</span>
           </button>
           <div class="tw-task-operations" role="group" :aria-label="'任务 ' + task.id + ' 操作'">
-            <button class="tw-start" :disabled="busy" @click="locked(task.id) ? action(() => backend().StopSeasonTasks(task.id)) : launch(task.id)">{{ locked(task.id) ? '停止' : '启动' }}</button>
-            <button :disabled="busy || task.protocolStatus !== 'alive' || task.businessStatus === 'loading'" :title="task.paused ? '恢复业务维护并刷新观演人' : '刷新参考观演人名单'" @click="action(() => backend().RefreshReferencePeople(task.id))">{{ task.businessStatus === 'loading' ? '刷新中…' : '刷新' }}</button>
-            <button :disabled="busy || task.businessStatus === 'loading'" @click="openAuth(task)">{{ task.protocolStatus ? '重新授权' : '开始授权' }}</button>
+            <button class="tw-start" :disabled="busy || ['stopping_order', 'order_save_error'].includes(run(task.id) || '')" @click="toggleTask(task)">{{ run(task.id) === 'order_created' ? '再次购票' : locked(task.id) ? '停止' : '启动' }}</button>
+            <button :disabled="busy || !canRefresh(task)" :title="task.paused ? '恢复业务维护并刷新观演人' : '刷新参考观演人名单'" @click="action(() => backend().RefreshReferencePeople(task.id))">{{ task.businessStatus === 'loading' ? '刷新中…' : '刷新' }}</button>
+            <button :disabled="busy || task.businessStatus === 'loading' || submitting(task.id)" @click="openAuth(task)">{{ task.protocolStatus ? '重新授权' : '开始授权' }}</button>
             <button :disabled="busy" :title="ipLabel(task.id)" @click="switchIP(task.id)">切换 IP</button>
             <button class="tw-operation-delete" :disabled="busy || locked(task.id)" @click="open(task, 'delete')">删除</button>
           </div>
@@ -374,7 +411,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <h3>微信账号参考名单</h3>
             <p class="tw-note">仅供核对。{{ active.businessMessage }}</p>
             <div class="tw-people-actions">
-              <button type="button" :disabled="busy || active.protocolStatus !== 'alive' || active.businessStatus === 'loading'" @click="refreshPeople">刷新名单</button>
+              <button type="button" :disabled="busy || !canRefresh(active)" @click="refreshPeople">刷新名单</button>
               <button v-if="active.protocolStatus !== 'alive'" type="button" :disabled="busy" @click="openAuth(active)">前往授权</button>
             </div>
             <div v-for="person in active.people || []" :key="person.id" class="tw-person">
@@ -400,7 +437,8 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <p>任务 {{ state.clientNumber }}-{{ activeID }} 已登录协议账号，确认重新扫码授权吗？</p>
             <p class="tw-note">新授权成功后才会替换绑定。</p>
           </template>
-          <div v-if="panel === 'logs'" class="tw-history">
+          <button v-if="newLogs && panel === 'logs'" class="tw-new-logs" type="button" @click="showNewLogs">有新日志，点击查看</button>
+          <div v-if="panel === 'logs'" ref="logList" class="tw-history" @scroll="onLogScroll">
             <p v-if="!active.logs?.length" class="tw-note">暂无操作日志</p>
             <article v-for="(log, i) in [...(active.logs || [])].reverse()" :key="i" class="tw-history-entry">
               <div><time :datetime="log.at">{{ fullTime(log.at) }}</time><span class="tw-log-level" :class="log.level || 'info'">{{ logLabels[log.level || 'info'] || '普通' }}</span></div>

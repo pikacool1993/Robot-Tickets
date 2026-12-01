@@ -11,8 +11,8 @@ const page = ref(1)
 const pageCount = computed(() => Math.max(1, Math.ceil(groups.value.length / pageSize.value)))
 const offset = computed(() => (page.value - 1) * pageSize.value)
 const visibleGroups = computed(() => groups.value.slice(offset.value, offset.value + pageSize.value))
-const filters = Object.fromEntries(['agent_id', 'client_number', 'match_id'].map(key => [key, typeof route.query[key] === 'string' ? route.query[key] as string : '']))
-function back() { void router.push({ path: '/admin/orders', query: route.query }) }
+const filters = Object.fromEntries(['order_type', 'agent_id', 'client_number', 'match_id'].map(key => [key, typeof route.query[key] === 'string' ? route.query[key] as string : '']))
+function back() { void router.push({ path: route.query.order_type === 'season' ? '/admin/orders/season' : '/admin/orders', query: route.query }) }
 function onKey(event: KeyboardEvent) { if (event.key === 'Escape') back() }
 async function load() {
   if (loading.value) return

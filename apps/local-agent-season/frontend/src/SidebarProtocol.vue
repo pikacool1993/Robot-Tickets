@@ -91,8 +91,8 @@ onUnmounted(() => {
       <dialog ref="confirmation" class="tw-dialog" aria-labelledby="protocol-confirm-title" @keydown="confirmDialog($event, () => control(pending))" @cancel.prevent="!busy && confirmation?.close()">
         <div class="tw-dialog-head"><h2 id="protocol-confirm-title">确认{{ actionLabel }}协议</h2></div>
         <div class="tw-dialog-content">
-          <p>受影响任务：{{ affected.length ? affected.join('、') : '暂无已绑定任务' }}。此操作会取消正在等待的扫码，并停止已启动的套票任务。账号凭据会保留。</p>
-          <p v-if="pending === 'restart'">协议恢复后需要重新启动套票任务。</p>
+          <p>受影响任务：{{ affected.length ? affected.join('、') : '暂无已绑定任务' }}。等待中的扫码会取消，已启动的套票任务会停止，账号凭据保留。</p>
+          <p v-if="pending === 'restart'">协议恢复后，请手动重新启动套票任务。</p>
           <p v-if="actionError" class="tw-alert" role="alert">{{ actionError }}</p>
         </div>
         <div class="tw-dialog-footer">

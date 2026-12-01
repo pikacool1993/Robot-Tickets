@@ -17,6 +17,7 @@ import (
 	"robot/apps/local-agent-season/internal/agent"
 	"robot/apps/local-agent-season/internal/feishunotify"
 	"robot/apps/local-agent-season/internal/netdebug"
+	"robot/apps/local-agent-season/internal/orderalarm"
 	"robot/apps/local-agent-season/internal/protocols"
 	"robot/apps/local-agent-season/internal/store"
 	"robot/apps/local-agent-season/internal/tasks"
@@ -156,6 +157,7 @@ func main() {
 		fatal("客户端初始化失败")
 	}
 	defer service.Close()
+	service.SetAlarmPlayer(orderalarm.NewNativePlayer(orderAlertAudio))
 	if err := service.EnableProtocols(); err != nil {
 		fatal("协议服务配置无法读取，请检查本地数据")
 	}
@@ -201,6 +203,9 @@ func (a *App) SaveSeasonSelection(id int64, tiers, names []string) error {
 func (a *App) StartSeasonTasks(id int64) (agent.StartResult, error) {
 	return a.service.StartSeasonTasks(id)
 }
+func (a *App) PrepareSeasonRepurchase(id int64) error {
+	return a.service.PrepareSeasonRepurchase(id)
+}
 func (a *App) StopSeasonTasks(id int64) error        { return a.service.StopSeasonTasks(id) }
 func (a *App) RefreshSeasonSale() error              { return a.service.RefreshSeasonSale() }
 func (a *App) RefreshReferencePeople(id int64) error { return a.service.RefreshReferencePeople(id) }
@@ -211,5 +216,6 @@ func (a *App) GetTaskPersonDetails(id int64, personID string) (tasks.PersonView,
 func (a *App) SaveAutoRefreshSettings(settings agent.AutoRefreshSettings) error {
 	return a.service.SaveAutoRefreshSettings(settings)
 }
-func (a *App) GetFeishuStatus() (feishunotify.View, error) { return a.service.GetFeishuStatus() }
-func (a *App) TestFeishu() error                           { return a.service.TestFeishu() }
+func (a *App) GetFeishuStatus() (feishunotify.View, error)   { return a.service.GetFeishuStatus() }
+func (a *App) TestFeishu() error                             { return a.service.TestFeishu() }
+func (a *App) GetSeasonOrders() ([]agent.SeasonOrder, error) { return a.service.GetSeasonOrders() }

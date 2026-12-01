@@ -84,6 +84,9 @@ func (s *Service) BeginAuthorization(id int64) (protocols.Attempt, error) {
 	if s.protocols == nil {
 		return protocols.Attempt{}, errors.New("协议服务未初始化")
 	}
+	if s.seasonSubmitting[id] {
+		return protocols.Attempt{}, errors.New("套票订单正在提交，请稍候")
+	}
 	for _, t := range s.tasks.Snapshot().Tasks {
 		if t.ID == id {
 			attempt, err := s.protocols.Begin(id, s.state.AuthProtocol)

@@ -12,6 +12,15 @@ import (
 // Keep the roster scope identical to the three filters exposed by order search.
 func orderRosterScope(query url.Values) (string, []any) {
 	where, args := []string{}, []any{}
+	orderType := query.Get("order_type")
+	if orderType == "" {
+		orderType = "match"
+	}
+	if orderType == "season" {
+		where = append(where, "match_id LIKE 'season:%'")
+	} else {
+		where = append(where, "match_id NOT LIKE 'season:%'")
+	}
 	for _, key := range []string{"agent_id", "client_number", "match_id"} {
 		if value := strings.TrimSpace(query.Get(key)); value != "" {
 			where = append(where, key+"=?")
@@ -26,6 +35,10 @@ func orderRosterScope(query url.Values) (string, []any) {
 
 func (s *Server) adminViewerRoster(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.adminKey(w, r); !ok {
+		return
+	}
+	if kind := r.URL.Query().Get("order_type"); kind != "" && kind != "match" && kind != "season" {
+		s.adminFailure(w, 400, s.adminKeyID, "invalid_input", "Invalid order type")
 		return
 	}
 	where, args := orderRosterScope(r.URL.Query())
