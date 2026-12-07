@@ -9,6 +9,7 @@ import (
 	"robot/apps/local-agent/internal/orders"
 	"robot/apps/local-agent/internal/protocols"
 	"robot/apps/local-agent/internal/userkey"
+	"slices"
 	"time"
 )
 
@@ -319,7 +320,7 @@ func (s *Service) currentBusinessLocked(id int64, r *businessRun) bool {
 func (s *Service) businessLog(id int64, r *businessRun, level, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.currentBusinessLocked(id, r) {
+	if s.currentBusinessLocked(id, r) && (!r.refresh.active || level == "error" || level == "warning") {
 		_ = s.tasks.AppendLog(id, level, text)
 	}
 }
@@ -389,6 +390,7 @@ func (s *Service) runBusiness(id int64, r *businessRun, cfg business.Config, dev
 			missing = true
 		}
 	}
+	changed := !sameViewerList(data.People, people) || r.refresh.failures != 0
 	data.People = people
 	data.Status = "ready"
 	data.Message = fmt.Sprintf("业务已登录 · %d 位观演人", len(people))
@@ -406,7 +408,9 @@ func (s *Service) runBusiness(id int64, r *businessRun, cfg business.Config, dev
 	r.refreshReady = true
 	s.stopOrderKeysLocked(r)
 	s.startOrderKeysLocked(id, r)
-	_ = s.tasks.AppendLog(id, "success", fmt.Sprintf("观演人获取成功：%d 人", len(people)))
+	if !r.refresh.active || changed || missing {
+		_ = s.tasks.AppendLog(id, "success", fmt.Sprintf("观演人获取成功：%d 人", len(people)))
+	}
 	s.completeMaintenanceLocked(id, r)
 }
 
@@ -661,4 +665,12 @@ func (s *Service) stopTaskBusinessLocked(id int64) {
 		b.Message = "等待业务登录"
 		_ = s.tasks.SaveBusiness(id, b)
 	}
+}
+
+func sameViewerList(a, b []business.Person) bool {
+	return slices.EqualFunc(a, b, func(a, b business.Person) bool {
+		a.Timestamp, b.Timestamp = 0, 0
+		a.Signature, b.Signature = "", ""
+		return a == b
+	})
 }

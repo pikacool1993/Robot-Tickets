@@ -190,7 +190,7 @@ func TestInventoryPollingStateMatrixAndChangeOnlyLogs(t *testing.T) {
 	if counts["库存查询异常，按配置间隔继续查询（不表示零库存）"] != 1 || counts["库存查询异常（HTTP 200，业务码 996），按配置间隔继续查询"] != 1 || counts["库存查询已恢复"] != 1 {
 		t.Fatalf("query state transitions were not logged once: %+v", counts)
 	}
-	if counts["库存匹配成功：1人，来源 realtime"] != 1 {
+	if counts["命中库存：109区 1 张 · 本任务查询"] != 1 {
 		t.Fatalf("stock hit log missing: %+v", counts)
 	}
 }
@@ -379,9 +379,11 @@ func TestNotificationAndDeadlineOnlyStageOnce(t *testing.T) {
 	// A concurrent own response cannot replace a peer's accepted plan.
 	s.acceptInventoryPlanLocked(task.ID, r, inventory.Plan{Source: "realtime"})
 	s.stageInventoryOrderLocked(task.ID, r)
+	s.executionLogs.wg.Wait()
 	before := len(ts.Snapshot().Tasks[0].Logs)
 	s.stageInventoryOrderLocked(task.ID, r)
 	s.acceptInventoryPlanLocked(task.ID, r, inventory.Plan{Source: "default"})
+	s.executionLogs.wg.Wait()
 	if r.status != "pending_order" || r.plan.Source != "notification" || len(ts.Snapshot().Tasks[0].Logs) != before {
 		t.Fatal("duplicate deadline/response staged twice")
 	}

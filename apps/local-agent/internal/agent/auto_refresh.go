@@ -223,7 +223,9 @@ func (s *Service) beginAutoRefreshLocked(id int64, b *businessRun, now time.Time
 	b.refresh.issue = ""
 	b.refresh.retryAt = time.Time{}
 	s.nextAutoRefresh = now.Add(refreshStagger)
-	s.queueExecutionLog(id, "info", "开始定时刷新：重新取码、登录并更新观演人")
+	if resume {
+		s.queueExecutionLog(id, "info", "自动刷新，暂时暂停库存监控")
+	}
 	s.startBusinessLocked(id, b, false)
 	if !b.busy {
 		s.failAutoRefreshLocked(id, b, "自动刷新未能启动，请检查业务配置或本地存储", now)

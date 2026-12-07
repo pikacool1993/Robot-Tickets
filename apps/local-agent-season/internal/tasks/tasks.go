@@ -25,6 +25,9 @@ type Catalog struct {
 	Tiers  []Tier `json:"tiers"`
 }
 type Log struct {
+	retry bool
+	ID    uint64 `json:"id"`
+	Count int    `json:"count"`
 	Level string `json:"level"`
 	At    string `json:"at"`
 	Text  string `json:"text"`
@@ -68,12 +71,33 @@ type document struct {
 
 	Tasks []Task `json:"tasks"`
 }
+
+// MarshalJSON keeps all runtime log fields out of every task document write.
+func (d document) MarshalJSON() ([]byte, error) {
+	type diskDocument document
+	type diskTask Task
+	type taskWithoutLogs struct {
+		diskTask
+		Logs   *struct{} `json:"logs,omitempty"`
+		Latest *struct{} `json:"latest,omitempty"`
+	}
+	saved := make([]taskWithoutLogs, 0, len(d.Tasks))
+	for _, task := range d.Tasks {
+		saved = append(saved, taskWithoutLogs{diskTask: diskTask(task)})
+	}
+	return json.Marshal(struct {
+		diskDocument
+		Tasks []taskWithoutLogs `json:"tasks"`
+	}{diskDocument: diskDocument(d), Tasks: saved})
+}
+
 type View struct {
 	Catalog     Catalog `json:"catalog"`
 	ConfigError string  `json:"configError"`
 	Tasks       []Task  `json:"tasks"`
 }
 type Service struct {
+	debug       debugBuffer
 	mu          sync.Mutex
 	db          *store.Store
 	doc         document
@@ -100,17 +124,15 @@ func New(root string, db *store.Store) (*Service, error) {
 			}
 			seen[t.ID] = true
 		}
+		legacy := bytes.Contains(data, []byte(`"logs":`)) || bytes.Contains(data, []byte(`"latest":`))
 		for i := range s.doc.Tasks {
-			t := &s.doc.Tasks[i]
-			if len(t.Logs) == 0 && t.Latest != nil {
-				t.Logs = []Log{*t.Latest}
-			}
-			if len(t.Logs) > 500 {
-				t.Logs = append([]Log{}, t.Logs[len(t.Logs)-500:]...)
-			}
-			if len(t.Logs) > 0 {
-				latest := t.Logs[len(t.Logs)-1]
-				t.Latest = &latest
+			task := &s.doc.Tasks[i]
+			legacy = legacy || task.Logs != nil || task.Latest != nil
+			task.Logs, task.Latest = nil, nil
+		}
+		if legacy {
+			if err := s.commit(s.doc); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -167,6 +189,7 @@ func (s *Service) commit(next document) error {
 		return errors.New("任务保存失败，请检查软件目录权限与磁盘空间")
 	}
 	s.doc = next
+	s.debug.retain(next.Tasks)
 	return nil
 }
 func (s *Service) Snapshot() View {
@@ -221,6 +244,7 @@ func (s *Service) ResetIDsWithSettings(settings map[string][]byte) error {
 		return errors.New("无法保存任务编号和账号绑定")
 	}
 	s.doc = next
+	s.debug.retain(next.Tasks)
 	return nil
 }
 
@@ -243,7 +267,36 @@ func addLog(t *Task, level, text string) {
 }
 
 func addLogAt(t *Task, level, text string, at time.Time) {
-	entry := Log{At: at.Format(time.RFC3339Nano), Level: level, Text: text}
+	addEvent(t, level, text, at, false)
+}
+
+func addEvent(t *Task, level, text string, at time.Time, retry bool) {
+	text = strings.ToValidUTF8(text, "�")
+	if len(text) > maxLogTextBytes {
+		text = strings.ToValidUTF8(text[:maxLogTextBytes], "") + "…"
+	}
+	for i := len(t.Logs) - 1; i >= 0; i-- {
+		previous := t.Logs[i]
+		if retry && !previous.retry {
+			if previous.Level == "error" || previous.Level == "warning" ||
+				strings.Contains(previous.Text, "订单已创建") || strings.Contains(previous.Text, "任务已停止") ||
+				strings.Contains(previous.Text, "任务已启动") || strings.Contains(previous.Text, "已到开售时间") {
+				break
+			}
+			continue
+		}
+		prev, _ := time.Parse(time.RFC3339Nano, previous.At)
+		if previous.Level == level && previous.Text == text && !at.Before(prev) && level != "success" {
+			previous.Count++
+			previous.At = at.Format(time.RFC3339Nano)
+			copy(t.Logs[i:], t.Logs[i+1:])
+			t.Logs[len(t.Logs)-1] = previous
+			t.Latest = &previous
+			return
+		}
+		break
+	}
+	entry := Log{retry: retry, ID: logSequence.Add(1), Count: 1, At: at.Format(time.RFC3339Nano), Level: level, Text: text}
 	t.Logs = append(t.Logs, entry)
 	// Deferred execution logs can arrive after synchronous UI/maintenance logs.
 	// Preserve event order, retention, and the actual latest event.
@@ -254,8 +307,10 @@ func addLogAt(t *Task, level, text string, at time.Time) {
 		}
 		t.Logs[i], t.Logs[i-1] = t.Logs[i-1], t.Logs[i]
 	}
-	if len(t.Logs) > 500 {
-		t.Logs = append([]Log{}, t.Logs[len(t.Logs)-500:]...)
+	if len(t.Logs) > 200 {
+		copy(t.Logs, t.Logs[len(t.Logs)-200:])
+		clear(t.Logs[200:])
+		t.Logs = t.Logs[:200]
 	}
 	latest := t.Logs[len(t.Logs)-1]
 	t.Latest = &latest
@@ -264,15 +319,26 @@ func (s *Service) AppendLog(id int64, level, text string) error {
 	return s.AppendLogAt(id, level, text, time.Now())
 }
 
-// AppendLogAt persists a deferred event using its occurrence time.
+// AppendLogAt keeps an event in memory using its occurrence time.
 func (s *Service) AppendLogAt(id int64, level, text string, at time.Time) error {
+	return s.appendEvent(id, level, text, at, false)
+}
+
+func (s *Service) AppendRetryLog(id int64, text string) error {
+	return s.appendEvent(id, "warning", text, time.Now(), true)
+}
+
+func (s *Service) appendEvent(id int64, level, text string, at time.Time, retry bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.clone()
-	for i := range next.Tasks {
-		if next.Tasks[i].ID == id {
-			addLogAt(&next.Tasks[i], level, text, at)
-			return s.commit(next)
+	for i := range s.doc.Tasks {
+		if s.doc.Tasks[i].ID == id {
+			if level == "debug" {
+				s.debug.add(id, text, at)
+			} else {
+				addEvent(&s.doc.Tasks[i], level, text, at, retry)
+			}
+			return nil
 		}
 	}
 	return errors.New("任务不存在")

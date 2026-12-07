@@ -31,6 +31,8 @@ import (
 var assets embed.FS
 
 type App struct {
+	clientLogs *tasks.RuntimeLogs
+	logger     *slog.Logger
 	service    *agent.Service
 	mu         sync.Mutex
 	ctx        context.Context
@@ -50,10 +52,16 @@ func (a *App) focus() {
 }
 func (a *App) GetState() agent.State                  { return a.service.Snapshot() }
 func (a *App) GetRememberedForm() (agent.Form, error) { return a.service.Remembered() }
-func (a *App) Login(form agent.Form) error            { return a.service.Login(form) }
-func (a *App) Logout() error                          { return a.service.Logout() }
-func (a *App) GetTasks() (tasks.View, error)          { return a.service.TaskView() }
-func (a *App) CreateTask() (tasks.Task, error)        { return a.service.CreateTask() }
+func (a *App) Login(form agent.Form) error {
+	err := a.service.Login(form)
+	if err != nil {
+		a.logger.Warn("客户端登录失败")
+	}
+	return err
+}
+func (a *App) Logout() error                   { return a.service.Logout() }
+func (a *App) GetTasks() (tasks.View, error)   { return a.service.TaskView() }
+func (a *App) CreateTask() (tasks.Task, error) { return a.service.CreateTask() }
 func (a *App) SaveTaskSeats(id int64, mode string, selected []string) error {
 	return a.service.SaveTaskSeats(id, mode, selected)
 }
@@ -130,22 +138,10 @@ func main() {
 		fatal("无法读取程序目录")
 	}
 	dataDir := filepath.Join(root, "data")
-	if err := os.MkdirAll(filepath.Join(dataDir, "logs"), 0700); err != nil {
-		fatal("软件目录不可写，请将软件解压到可写文件夹后运行")
-	}
-	file, err := os.OpenFile(filepath.Join(dataDir, "logs", time.Now().Format("2006-01-02")+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		fatal("无法创建运行日志")
-	}
-	defer file.Close()
-	debugNetwork := os.Getenv("ROBOT_DEBUG") != "0"
-	level := slog.LevelInfo
-	if debugNetwork {
-		level = slog.LevelDebug
-	}
-	logger := slog.New(slog.NewJSONHandler(file, &slog.HandlerOptions{Level: level}))
-	netdebug.Configure(logger, debugNetwork)
-	logger.Info("network response debug logging", "enabled", debugNetwork)
+	debugNetwork := os.Getenv("ROBOT_DEBUG") == "1"
+	clientLogs := &tasks.RuntimeLogs{}
+	logger := slog.New(slog.NewJSONHandler(clientLogs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	netdebug.Configure(nil, debugNetwork)
 	db, err := store.Open(dataDir)
 	if err != nil {
 		fatal("本地数据库无法打开，请检查软件文件夹权限")
@@ -165,7 +161,7 @@ func main() {
 	if err := service.EnableProtocols(); err != nil {
 		fatal("协议服务配置无法读取，请检查本地数据")
 	}
-	app := &App{service: service}
+	app := &App{service: service, clientLogs: clientLogs, logger: logger}
 	lockID := fmt.Sprintf("robot-agent-%x", sha256.Sum256([]byte(strings.ToLower(root))))
 	err = wails.Run(&options.App{Title: "看个球 · 本地客户端", Width: 1600, Height: 960, MinWidth: 1280, MinHeight: 720, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
 	if err != nil {
@@ -181,16 +177,7 @@ func (a *App) CopyTaskLogs(id int64) error {
 	}
 	for _, task := range view.Tasks {
 		if task.ID == id {
-			text := fmt.Sprintf("任务 %d · 操作日志\r\n", id)
-			labels := map[string]string{"debug": "调试", "info": "普通", "success": "成功", "warning": "提醒", "error": "失败", "": "普通"}
-			for _, entry := range task.Logs {
-				at := entry.At
-				if t, e := time.Parse(time.RFC3339Nano, entry.At); e == nil {
-					at = t.Local().Format("2006-01-02 15:04:05")
-				}
-				text += fmt.Sprintf("%s [%s] %s\r\n", at, labels[entry.Level], entry.Text)
-			}
-			return wruntime.ClipboardSetText(a.ctx, text)
+			return a.copyLogs(task.Logs)
 		}
 	}
 	return fmt.Errorf("任务不存在")
@@ -242,4 +229,38 @@ func (a *App) StopInventory(id int64) error             { return a.service.StopI
 func (a *App) SaveTaskCross(id int64, value bool) error { return a.service.SaveTaskCross(id, value) }
 func (a *App) SaveTaskSeatRelaxation(id int64, enabled bool, afterSec int64) error {
 	return a.service.SaveTaskSeatRelaxation(id, enabled, afterSec)
+}
+
+func (a *App) GetClientLogs() []tasks.Log                     { return a.clientLogs.Snapshot() }
+func (a *App) GetTaskDebugLogs(id int64) ([]tasks.Log, error) { return a.service.TaskDebugLogs(id) }
+
+func (a *App) CopyRuntimeLogs(id int64) error {
+	var entries []tasks.Log
+	if id == 0 {
+		entries = a.GetClientLogs()
+	} else {
+		var err error
+		entries, err = a.GetTaskDebugLogs(id)
+		if err != nil {
+			return err
+		}
+	}
+	return a.copyLogs(entries)
+}
+
+func (a *App) copyLogs(entries []tasks.Log) error {
+	var out strings.Builder
+	for _, entry := range entries {
+		at, err := time.Parse(time.RFC3339Nano, entry.At)
+		stamp := entry.At
+		if err == nil {
+			stamp = at.Format("2006-01-02 15:04:05")
+		}
+		fmt.Fprintf(&out, "%s [%s] %s", stamp, entry.Level, entry.Text)
+		if entry.Count > 1 {
+			fmt.Fprintf(&out, "（%d 次）", entry.Count)
+		}
+		out.WriteByte('\n')
+	}
+	return wruntime.ClipboardSetText(a.ctx, out.String())
 }

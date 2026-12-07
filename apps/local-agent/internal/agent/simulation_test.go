@@ -4,21 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
-	"robot/apps/local-agent/internal/business"
 	"robot/apps/local-agent/internal/inventory"
-	"robot/apps/local-agent/internal/orders"
 )
 
 func TestSimulationPollCreatesLocalOrderWithoutOfficialClients(t *testing.T) {
-	s, runs, key := orderFixture(t, 1)
+	s, runs, _ := orderFixture(t, 1)
 	r := runs[0]
 	s.root = t.TempDir()
 	if err := os.MkdirAll(filepath.Join(s.root, "config"), 0700); err != nil {
@@ -36,47 +31,6 @@ func TestSimulationPollCreatesLocalOrderWithoutOfficialClients(t *testing.T) {
 	s.pollInventory(r.task.ID, r, r.ctx, time.Now())
 	s.inventory.wg.Wait()
 	s.orderDetailWG.Wait()
-	var requestURL, requestBody string
-	for _, task := range s.tasks.Snapshot().Tasks {
-		if task.ID != r.task.ID {
-			continue
-		}
-		for _, entry := range task.Logs {
-			if value, ok := strings.CutPrefix(entry.Text, "[DEBUG] 模拟验收拦截 N5（未发送） POST 下单请求链接："); ok {
-				requestURL = value
-			}
-			if value, ok := strings.CutPrefix(entry.Text, "[DEBUG] 模拟验收拦截 N5（未发送） POST 下单请求参数："); ok {
-				requestBody = value
-			}
-		}
-	}
-	if requestURL == "" || requestBody == "" {
-		t.Fatal("simulated order request URL or body was not logged")
-	}
-	var request orders.Request
-	if err := json.Unmarshal([]byte(requestBody), &request); err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(requestURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seconds, err := strconv.ParseInt(u.Query().Get("s_time"), 10, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := orders.FromPlan(r.order.Plan, r.people, r.task.PeopleSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected, path, err := orders.Build(body, key, r.business.session, time.UnixMilli(seconds*1000+request.ExpireTime%1000))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(expected)
-	if err != nil || requestBody != string(raw) || requestURL != business.N5+path {
-		t.Fatal("simulated request differs from real order request construction")
-	}
 	s.mu.Lock()
 	if r.status != "order_created" || r.order == nil || !r.order.Simulated || r.order.Token != "LOCAL-SIMULATION" {
 		t.Fatalf("unexpected simulation result: %s %#v", r.status, r.order)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"robot/apps/local-agent-season/internal/business"
@@ -178,6 +179,8 @@ func (s *Service) startReferenceLocked(id int64, b protocols.Binding, automatic 
 		if business.IsTokenExpired(err) {
 			r.session = business.Session{}
 		}
+		changed := !sameViewerList(data.People, people)
+		hadFailures := r.failures != 0
 		if err != nil {
 			r.failures++
 			r.retryAt = time.Now().Add(syncRetryDelay(r.failures))
@@ -191,8 +194,23 @@ func (s *Service) startReferenceLocked(id int64, b protocols.Binding, automatic 
 			data.Status, data.Message = "ready", fmt.Sprintf("已获取 %d 位参考观演人", len(people))
 		}
 		if s.tasks.SaveBusiness(id, data) == nil {
-			_ = s.tasks.AppendLog(id, "info", data.Message)
+			if err == nil && s.saleRuns[id].Status == "session_expired" {
+				s.saleRuns[id] = seasonRun{Status: "stopped"}
+			}
+			if err != nil {
+				_ = s.tasks.AppendRetryLog(id, data.Message)
+			} else if !wasAutomatic || changed || hadFailures {
+				_ = s.tasks.AppendLog(id, "success", data.Message)
+			}
 		}
 	}()
 	return nil
+}
+
+func sameViewerList(a, b []business.Person) bool {
+	return slices.EqualFunc(a, b, func(a, b business.Person) bool {
+		a.Timestamp, b.Timestamp = 0, 0
+		a.Signature, b.Signature = "", ""
+		return a == b
+	})
 }

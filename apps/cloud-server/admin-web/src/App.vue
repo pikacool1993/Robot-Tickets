@@ -14,8 +14,50 @@ import MatchDetailTool from './MatchDetailTool.vue'
 import ViewerRoster from './ViewerRoster.vue'
 import AdminIcon from './AdminIcon.vue'
 const seasonSaleSettings = ref(false)
+type SeasonSummary = { name: string; sale_at: string; enabled: boolean }
+type MatchSummary = { id: string; name: string; enabled: boolean; match_at: string; sale_at: string }
+const seasonSale = ref<SeasonSummary | null>(null)
+const seasonError = ref(false)
+const seasonLoading = ref(true)
+const seasonCollapsed = ref(true)
+const seasonToggle = ref<HTMLButtonElement | null>(null)
+async function toggleSeasonPanel() {
+  seasonCollapsed.value = !seasonCollapsed.value
+  await nextTick()
+  seasonToggle.value?.focus()
+}
+const beijingTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23'
+})
+function formatSummaryTime(value?: string) {
+  const date = value ? new Date(value) : null
+  return value && !value.startsWith('0001-') && date && Number.isFinite(date.getTime()) ? beijingTime.format(date) : ''
+}
+const seasonSaleTime = computed(() => formatSummaryTime(seasonSale.value?.sale_at))
+async function loadSeasonSale() {
+  const session = token()
+  seasonLoading.value = true
+  seasonError.value = false
+  try {
+    const data = await api.seasonSale()
+    if (token() === session) seasonSale.value = data
+  } catch {
+    if (token() === session) seasonError.value = true
+  } finally {
+    if (token() === session) seasonLoading.value = false
+  }
+}
+function updateSeasonSale(data: SeasonSummary) {
+  seasonSale.value = data
+  seasonError.value = false
+  seasonLoading.value = false
+}
 const matchSettings = ref(false)
-const currentMatch = ref<any | null>(null), matchError = ref(''), passwordCopied = ref(false)
+const currentMatch = ref<MatchSummary | null>(null), matchError = ref(''), passwordCopied = ref(false)
+const matchTimes = computed(() => [
+  { label: '开赛时间', value: currentMatch.value?.match_at, text: formatSummaryTime(currentMatch.value?.match_at) },
+  { label: '开售时间', value: currentMatch.value?.sale_at, text: formatSummaryTime(currentMatch.value?.sale_at) }
+])
 const detailTab = computed(() => route.query.tab === 'devices' ? 'devices' : 'basic')
 async function loadMatch() { try { currentMatch.value = await api.currentMatch(); matchError.value = '' } catch { matchError.value = '比赛信息加载失败，可点击配置重试' } }
 function closeMatch() { matchSettings.value = false; void loadMatch() }
@@ -57,7 +99,7 @@ const navigation = [
 ]
 const pageTitle = computed(() => route.path === '/admin/tools/match-detail' ? '比赛详情查询' : route.path === '/admin/orders/ip-stats' ? '成功订单 IP 分布' : route.path === '/admin/orders/season' ? '套票订单' : route.path === '/admin/orders' ? '单场票订单' : route.name === 'terminal-tasks' ? '终端任务' : route.params.agentId ? '代理商详情' : '代理商管理')
 async function run(action: () => Promise<any>) { error.value = ''; loading.value = true; try { return await action() } catch (e: any) { if (e.status === 401) { logout(); error.value = '会话已过期，请重新登录' } else error.value = e.message || '请求失败' } finally { loading.value = false } }
-async function login() { const admin = await run(() => api.login(loginForm.value.username, loginForm.value.password)); if (admin) { username.value = admin.username; loggedIn.value = true; await router.push('/admin/agents'); await loadAgents(); void loadMatch() } }
+async function login() { const admin = await run(() => api.login(loginForm.value.username, loginForm.value.password)); if (admin) { username.value = admin.username; loggedIn.value = true; await router.push('/admin/agents'); await loadAgents(); void loadMatch(); void loadSeasonSale() } }
 async function loadAgents() { const data = await run(() => api.agents()); if (data) { agents.value = Array.isArray(data) ? data : data.items || []; resetCountdown() } }
 let viewRevision = 0
 let refreshTimer: ReturnType<typeof setInterval> | undefined
@@ -139,7 +181,7 @@ async function viewPassword() {
 }
 async function resetPassword() { if (!selected.value || !await askDialog({ title: '重置代理商密码', message: '重置后将撤销该代理商现有的登录会话。确定继续吗？', confirmLabel: '重置密码', danger: true })) return; const data = await run(() => api.resetCredential(selected.value.id)); if (data) { passwordDialog.value = { password: data.password, kind: 'new' }; await openAgent(selected.value) } }
 async function removeAgent() { if (!selected.value || !await askDialog({ title: '删除代理商', message: '账号及关联历史日志将永久删除。用户名之后可重新使用。', confirmLabel: '永久删除', danger: true, inputLabel: `输入代理商名称 ${selected.value.name} 以确认`, expected: selected.value.name })) return; const data = await run(async () => { await api.deleteAgent(selected.value.id); return true }); if (data) backToList() }
-async function logout() { seasonSaleSettings.value = false; matchSettings.value = false; businessSettings.value = null; try { if (token()) await api.logout() } catch {} closeAudit(); viewRevision++; clearToken(); loggedIn.value = false; selected.value = null; passwordDialog.value = null; await router.push('/admin/login') }
+async function logout() { seasonSaleSettings.value = false; seasonSale.value = null; matchSettings.value = false; businessSettings.value = null; try { if (token()) await api.logout() } catch {} closeAudit(); viewRevision++; clearToken(); loggedIn.value = false; selected.value = null; passwordDialog.value = null; await router.push('/admin/login') }
 let detailScroll = 0
 watch(() => route.fullPath, async (_, previous) => {
   if (passwordDialog.value?.kind === 'current') passwordDialog.value = null
@@ -150,7 +192,7 @@ watch(() => route.fullPath, async (_, previous) => {
   if (previous?.includes('/tasks') && typeof id === 'string') { await nextTick(); window.scrollTo(0, detailScroll) }
 }, { immediate: true })
 onUnmounted(() => { auditRevision++; if (refreshTimer) clearInterval(refreshTimer); viewRevision++; document.body.style.overflow = originalBodyOverflow })
-onMounted(async () => { refreshTimer = setInterval(() => { if (Date.now() >= refreshDeadline) void refreshDevices() }, 1000); if (loggedIn.value) { const me = await run(() => api.me()); if (me) { username.value = me.username; await loadAgents(); void loadMatch() } } })
+onMounted(async () => { refreshTimer = setInterval(() => { if (Date.now() >= refreshDeadline) void refreshDevices() }, 1000); if (loggedIn.value) { const me = await run(() => api.me()); if (me) { username.value = me.username; await loadAgents(); void loadMatch(); void loadSeasonSale() } } })
 </script>
 
 <template>
@@ -168,7 +210,54 @@ onMounted(async () => { refreshTimer = setInterval(() => { if (Date.now() >= ref
   <section class="content">
     <header class="admin-header"><div class="page-heading"><span class="page-eyebrow">管理控制台 <span>/</span> {{ route.path.startsWith('/admin/tools') ? '工具' : route.path.startsWith('/admin/orders') ? '订单管理' : '代理商管理' }}</span><h1>{{ pageTitle }}</h1></div><div class="account"><span class="account-avatar"><AdminIcon name="user" /></span><span class="account-name">{{ username }}<small>管理员</small></span><button class="logout-button" aria-label="退出登录" @click="logout"><AdminIcon name="logout" /><span>退出</span></button></div></header><div v-if="error" class="alert">{{ error }}</div><AdminOrders v-if="route.path === '/admin/orders'" kind="match" /><AdminOrders v-else-if="route.path === '/admin/orders/season'" kind="season" /><OrderIPStats v-else-if="route.path === '/admin/orders/ip-stats'" /><MatchDetailTool v-else-if="route.path === '/admin/tools/match-detail'" /><TerminalTaskPage v-else-if="route.name === 'terminal-tasks'" :key="`${route.params.agentId}:${route.params.instance}`" />
 <section v-else-if="!selected" class="agent-list-page">
-  <section class="match-card"><div class="match-card-info"><small v-if="currentMatch?.name">当前比赛</small><h2>{{ currentMatch?.name || '尚未设置当前比赛' }}</h2><p v-if="matchError" role="alert">{{ matchError }}</p><p v-else-if="currentMatch?.id">场次 ID：{{ currentMatch.id }} · {{ currentMatch.enabled ? '已启用' : '未启用' }}</p></div><button @click="matchSettings = true">{{ currentMatch?.id ? '配置当前比赛' : '设置比赛' }} →</button><button type="button" @click="seasonSaleSettings = true">配置套票开售 →</button></section>
+  <div class="sale-overview" :class="{ 'season-is-collapsed': seasonCollapsed }">
+    <section class="match-card" aria-label="当前比赛">
+      <div class="match-card-info">
+        <div class="sale-summary-title">
+          <small>当前比赛</small>
+          <h2>{{ currentMatch?.name || '尚未设置当前比赛' }}</h2>
+        </div>
+        <p v-if="matchError" role="alert">{{ matchError }}</p>
+        <div v-else-if="currentMatch?.id" class="sale-summary-facts">
+          <span v-for="time in matchTimes" :key="time.label">
+            {{ time.label }}：<time v-if="time.text" :datetime="time.value">{{ time.text }}</time><template v-else>未设置</template>
+          </span>
+          <span v-if="matchTimes.some(time => time.text)" class="sale-time-zone">北京时间</span>
+          <span>场次 ID：{{ currentMatch.id }}</span>
+          <span class="status" :class="currentMatch.enabled ? 'enabled' : 'disabled'">{{ currentMatch.enabled ? '已启用' : '未启用' }}</span>
+        </div>
+      </div>
+      <div class="sale-summary-actions">
+        <button type="button" @click="matchSettings = true">{{ currentMatch?.id ? '配置当前比赛' : '设置比赛' }} →</button>
+      </div>
+    </section>
+    <button v-if="seasonCollapsed" ref="seasonToggle" type="button" class="secondary season-panel-rail" aria-expanded="false" aria-controls="season-summary-panel" aria-label="展开套票配置" title="展开套票配置" @click="toggleSeasonPanel">
+      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="m10 4-4 4 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>套票</span>
+    </button>
+    <section v-show="!seasonCollapsed" id="season-summary-panel" class="match-card season-summary" aria-label="套票开售">
+      <div class="match-card-info">
+        <div class="sale-summary-title">
+          <small>套票开售</small>
+          <h2 v-if="!seasonLoading && !seasonError">{{ seasonSale?.name || '尚未设置套票开售' }}</h2>
+        </div>
+        <p v-if="seasonLoading" role="status">正在读取套票开售信息…</p>
+        <p v-else-if="seasonError" role="alert">套票信息加载失败，可重新读取。</p>
+        <div v-else-if="seasonSale?.name" class="sale-summary-facts">
+          <span>开售时间：<time v-if="seasonSaleTime" :datetime="seasonSale.sale_at">{{ seasonSaleTime }}</time><template v-else>未设置</template></span>
+          <span v-if="seasonSaleTime" class="sale-time-zone">北京时间</span>
+          <span class="status" :class="seasonSale.enabled ? 'enabled' : 'disabled'">{{ seasonSale.enabled ? '已启用' : '未启用' }}</span>
+        </div>
+      </div>
+      <div class="sale-summary-actions">
+        <button v-if="seasonError" type="button" class="secondary" @click="loadSeasonSale">重新读取</button>
+        <button type="button" @click="seasonSaleSettings = true">配置套票开售 →</button>
+        <button v-if="!seasonCollapsed" ref="seasonToggle" type="button" class="secondary season-panel-close" aria-expanded="true" aria-controls="season-summary-panel" aria-label="收起套票配置" title="收起套票配置" @click="toggleSeasonPanel">
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </section>
+  </div>
   <section class="panel"><div class="toolbar"><h2>代理商列表</h2><button @click="showCreate = true">＋ 创建代理商</button></div>
   <div class="agent-tools"><button class="secondary" @click="businessSettings = {}">管理设备模板</button><button class="secondary" :disabled="loading" @click="exportConfig">导出客户端配置</button><button class="secondary list-refresh" :disabled="loading || refreshing" @click="refreshDevices">{{ refreshing ? '刷新中…' : '刷新' }}</button></div><p v-if="deviceRefreshError" role="alert" class="error">{{ deviceRefreshError }}</p><div v-if="!agents.length" class="empty">暂无代理商</div><table v-else class="responsive-table agents-table"><thead><tr><th>名称</th><th>用户名</th><th>状态</th><th>设备</th><th>最后登录</th><th>操作</th></tr></thead><tbody><tr v-for="agent in agents" :key="agent.id"><td data-label="名称">{{ agent.name }}</td><td data-label="用户名">{{ agent.username }}</td><td data-label="状态"><span :class="['status', agent.status]">{{ statusLabel[agent.status] || agent.status }}</span></td><td data-label="设备">{{ agent.active_devices ?? 0 }} / {{ agent.max_devices }}</td><td data-label="最后登录">{{ agent.last_login_at ? new Date(agent.last_login_at).toLocaleString() : '从未登录' }}</td><td data-label="操作"><button class="link" @click="openAgent(agent)">详情</button></td></tr></tbody></table></section></section><section v-else class="panel detail"><button class="back link" @click="backToList">← 返回列表</button><div class="detail-head"><div class="detail-identity"><div class="detail-title"><h1>{{ selected.name }}</h1><button ref="auditButton" class="event-link" @click="openAudit"><svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M8 3a5 5 0 1 1-4.6 3M2 2.8v3.5h3.5M8 5v3l2 1.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>查看事件</span></button></div><p>{{ selected.username }} · {{ selected.id }}</p></div><div class="detail-primary-actions"><span :class="['status', selected.status]">{{ statusLabel[selected.status] }}</span><button @click="startEdit">编辑资料</button></div></div><div class="detail-tabs" role="tablist" aria-label="代理商详情"><button role="tab" :aria-selected="detailTab === 'basic'" :class="{active: detailTab === 'basic'}" @click="router.replace({query:{tab:'basic'}})">基本信息</button><button role="tab" :aria-selected="detailTab === 'devices'" :class="{active: detailTab === 'devices'}" @click="router.replace({query:{tab:'devices'}})">业务登录设备（{{ selected.devices?.length || 0 }}）</button></div><section v-if="detailTab === 'basic'" role="tabpanel" aria-label="基本信息"><div class="facts"><div><small>创建时间</small><strong>{{ selected.created_at ? new Date(selected.created_at).toLocaleString() : '—' }}</strong></div><div><small>最后登录 IP</small><strong>{{ selected.last_login_ip || '—' }}</strong></div><div><small>已登录终端 / 设备上限</small><strong>{{ selected.active_devices }} / {{ selected.max_devices }}</strong></div></div><section class="security-section"><h3>登录安全</h3><div class="setting-row"><div><strong>登录密码</strong></div>
   <div class="actions">
@@ -177,7 +266,7 @@ onMounted(async () => { refreshTimer = setInterval(() => { if (Date.now() >= ref
   </div></div><div class="setting-row"><div><strong>账号状态</strong></div><button class="secondary" :disabled="loading" @click="updateStatus(selected.status === 'enabled' ? 'disabled' : 'enabled')">{{ selected.status === 'enabled' ? '禁用账号' : '启用账号' }}</button></div></section>
 <FeishuSettings :key="selected.id" :agent-id="selected.id" @unauthorized="logout" />
 <section class="danger-zone"><h3>危险操作</h3><button class="danger-button" :disabled="loading" @click="removeAgent">删除账号</button></section></section>
-<section v-else role="tabpanel" aria-label="业务登录设备"><BusinessSettings :key="selected.id" :agent-id="selected.id" embedded @unauthorized="logout" /><TerminalTasks :agent-id="selected.id" :devices="selected.devices || []" :last-refreshed="lastRefreshed" :refreshing="refreshing" :loading="loading" @refresh="refreshDevices" /></section></section></section><SeasonSaleSettings v-if="seasonSaleSettings" @close="seasonSaleSettings = false" @unauthorized="logout" /><MatchSettings v-if="matchSettings" @close="closeMatch" @unauthorized="logout" /><BusinessSettings v-if="businessSettings" v-bind="businessSettings" @close="businessSettings = null" @unauthorized="logout" /><div v-if="showAudit && selected" class="overlay" @click.self="closeAudit" @keydown.esc.stop="closeAudit"><section class="modal audit-modal" role="dialog" aria-modal="true" aria-labelledby="audit-title"><button ref="auditClose" class="close" aria-label="关闭事件" @click="closeAudit">×</button><h2 id="audit-title">事件 · {{ selected.name }}</h2><p v-if="auditLoading" role="status">正在加载事件…</p><div v-else-if="auditError" role="alert"><p class="error">{{ auditError }}</p><button class="secondary" @click="openAudit">重试</button></div><div v-else-if="!audit.length" class="empty">暂无事件</div><div v-else class="audit-table"><table class="responsive-table"><thead><tr><th>事件</th><th>结果</th><th>时间</th><th>来源 IP</th></tr></thead><tbody><tr v-for="(item, index) in audit" :key="index"><td data-label="事件">{{ item.event_type }}</td><td data-label="结果">{{ item.result }}</td><td data-label="时间">{{ formatTime(item.occurred_at) }}</td><td data-label="来源 IP">{{ item.source_ip || '—' }}</td></tr></tbody></table></div><div class="modal-actions"><button class="secondary" @click="closeAudit">关闭</button></div></section></div><div v-if="showEdit" class="overlay" @click.self="showEdit = false"><form class="modal" @submit.prevent="saveAgent"><button type="button" class="close" aria-label="关闭" @click="showEdit = false">×</button><h2>编辑代理商资料</h2><label>代理商名称<input v-model="editForm.name" maxlength="200" required /></label><label>用户名<input v-model="editForm.username" pattern="[a-z0-9_.-]{3,64}" maxlength="64" required /></label><div class="modal-actions"><button type="button" class="secondary" @click="showEdit = false">取消</button><button :disabled="loading">保存修改</button></div></form></div><div v-if="showCreate" class="overlay" @click.self="showCreate = false"><form class="modal" @submit.prevent="createAgent"><button type="button" class="close" aria-label="关闭" @click="showCreate = false">×</button><h2>创建代理商</h2><label>代理商名称<input v-model="createForm.name" maxlength="200" required /></label><label>用户名<input v-model="createForm.username" pattern="[a-z0-9_.-]{3,64}" maxlength="64" required /></label><label>设备上限<input v-model.number="createForm.max_devices" type="number" min="1" max="10000" required /></label><div class="modal-actions"><button type="button" class="secondary" @click="showCreate = false">取消</button><button :disabled="loading">创建并生成密码</button></div></form></div><div v-if="passwordDialog" class="overlay" @click.self="passwordDialog = null">
+<section v-else role="tabpanel" aria-label="业务登录设备"><BusinessSettings :key="selected.id" :agent-id="selected.id" embedded @unauthorized="logout" /><TerminalTasks :agent-id="selected.id" :devices="selected.devices || []" :last-refreshed="lastRefreshed" :refreshing="refreshing" :loading="loading" @refresh="refreshDevices" /></section></section></section><SeasonSaleSettings v-if="seasonSaleSettings" @close="seasonSaleSettings = false" @saved="updateSeasonSale" @unauthorized="logout" /><MatchSettings v-if="matchSettings" @close="closeMatch" @unauthorized="logout" /><BusinessSettings v-if="businessSettings" v-bind="businessSettings" @close="businessSettings = null" @unauthorized="logout" /><div v-if="showAudit && selected" class="overlay" @click.self="closeAudit" @keydown.esc.stop="closeAudit"><section class="modal audit-modal" role="dialog" aria-modal="true" aria-labelledby="audit-title"><button ref="auditClose" class="close" aria-label="关闭事件" @click="closeAudit">×</button><h2 id="audit-title">事件 · {{ selected.name }}</h2><p v-if="auditLoading" role="status">正在加载事件…</p><div v-else-if="auditError" role="alert"><p class="error">{{ auditError }}</p><button class="secondary" @click="openAudit">重试</button></div><div v-else-if="!audit.length" class="empty">暂无事件</div><div v-else class="audit-table"><table class="responsive-table"><thead><tr><th>事件</th><th>结果</th><th>时间</th><th>来源 IP</th></tr></thead><tbody><tr v-for="(item, index) in audit" :key="index"><td data-label="事件">{{ item.event_type }}</td><td data-label="结果">{{ item.result }}</td><td data-label="时间">{{ formatTime(item.occurred_at) }}</td><td data-label="来源 IP">{{ item.source_ip || '—' }}</td></tr></tbody></table></div><div class="modal-actions"><button class="secondary" @click="closeAudit">关闭</button></div></section></div><div v-if="showEdit" class="overlay" @click.self="showEdit = false"><form class="modal" @submit.prevent="saveAgent"><button type="button" class="close" aria-label="关闭" @click="showEdit = false">×</button><h2>编辑代理商资料</h2><label>代理商名称<input v-model="editForm.name" maxlength="200" required /></label><label>用户名<input v-model="editForm.username" pattern="[a-z0-9_.-]{3,64}" maxlength="64" required /></label><div class="modal-actions"><button type="button" class="secondary" @click="showEdit = false">取消</button><button :disabled="loading">保存修改</button></div></form></div><div v-if="showCreate" class="overlay" @click.self="showCreate = false"><form class="modal" @submit.prevent="createAgent"><button type="button" class="close" aria-label="关闭" @click="showCreate = false">×</button><h2>创建代理商</h2><label>代理商名称<input v-model="createForm.name" maxlength="200" required /></label><label>用户名<input v-model="createForm.username" pattern="[a-z0-9_.-]{3,64}" maxlength="64" required /></label><label>设备上限<input v-model.number="createForm.max_devices" type="number" min="1" max="10000" required /></label><div class="modal-actions"><button type="button" class="secondary" @click="showCreate = false">取消</button><button :disabled="loading">创建并生成密码</button></div></form></div><div v-if="passwordDialog" class="overlay" @click.self="passwordDialog = null">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="agent-password-title">
     <button class="close" aria-label="关闭" @click="passwordDialog = null">×</button>
     <h2 id="agent-password-title">{{ passwordDialog.kind === 'current' ? '登录密码' : '新密码' }}</h2>

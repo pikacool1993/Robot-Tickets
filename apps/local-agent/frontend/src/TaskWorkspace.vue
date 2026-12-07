@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeLogView from './RuntimeLogView.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import InventoryPanel from './InventoryPanel.vue'
 import TaskToast from './TaskToast.vue'
@@ -9,6 +10,9 @@ import type { InventoryView, OrderDisplay } from './bridge'
 import ScanAuthorization from './ScanAuthorization.vue'
 import { confirmDialog } from './dialogKeyboard'
 import { backend, type State, type Person, type Task, type TaskView, type ProtocolStatus, type AuthAttempt } from './bridge'
+
+const clientLogDialog = ref<HTMLDialogElement>()
+const clientLogOpen = ref(false)
 const inventoryView = ref<InventoryView | null>(null)
 const csvImportDialog = ref<InstanceType<typeof TaskCSVImport>|null>(null)
 const historyOrders = ref<OrderDisplay[]>([])
@@ -281,11 +285,6 @@ const filteredTasks = computed(() => view.value.tasks.filter(task => {
   const text = [String(task.id), task.wechatNickname || '', task.note || '', ...(task.spectatorNames || []), ...(task.importNames || [])].join(' ').toLocaleLowerCase()
   return searchTerms.value.every(term => text.includes(term))
 }))
-const logLabels: Record<string, string> = {debug: '调试', info: '普通', success: '成功', warning: '提醒', error: '失败' }
-const logEntries = computed(() => active.value?.logs || (active.value?.latest ? [active.value.latest] : []))
-const copyNotice = ref(''), copying = ref(false)
-const logList = ref<HTMLElement | null>(null)
-const logAtTop = ref(true), newLogs = ref(false)
 const fullTime = (at: string) => new Date(at).toLocaleString('zh-CN', { hour12: false })
 const orderCopyNotice = ref('')
 const orderCopyRevision = ref(0), orderCopyWarning = ref(false)
@@ -334,24 +333,7 @@ function viewerNotice(record: OrderDisplay) {
  const expires = record.details?.order_end_time || '待查询'
  return `${viewerNames(record)}订单创建已成功\n${tickets}\n订单过期时间${expires}\n请尽快完成支付！完成支付后请告知！`
 }
-async function copyLogs() {
- if (activeID.value === null || copying.value) return
- copying.value = true; copyNotice.value = ''
- try { await backend().CopyTaskLogs(activeID.value); copyNotice.value = '已复制日志' }
- catch { copyNotice.value = '复制失败，请重试' }
- finally { copying.value = false }
-}
-function showNewLogs() { if (logList.value) logList.value.scrollTop = 0; logAtTop.value = true; newLogs.value = false }
-function updateView(data: TaskView) {
- const old = active.value?.latest?.at
- const scroll = logList.value?.scrollTop || 0
- const oldHeight = logList.value?.scrollHeight || 0
- view.value = data
- if (modal.value === 'logs' && old !== active.value?.latest?.at) {
-  if (logAtTop.value) void nextTick(showNewLogs)
-  else { newLogs.value = true; void nextTick(() => { if (logList.value) logList.value.scrollTop = scroll + logList.value.scrollHeight - oldHeight }) }
- }
-}
+function updateView(data: TaskView) { view.value = data }
 const clock = (at: string) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
 const failure = (e: unknown) => e instanceof Error ? e.message : String(e)
 let alive = true
@@ -382,7 +364,7 @@ async function open(t: Task, kind: NonNullable<typeof modal.value>) {
   if (running(t.id) && ['seat','people','delete'].includes(kind)) { error.value='请先停止任务，再修改执行配置'; return }
   if (kind === 'auth' && t.protocolStatus === 'alive') kind = 'reauth'
   clearPersonDetails()
-  crossError.value = ''; copyNotice.value = ''; newLogs.value = false; logAtTop.value = true; activeID.value = t.id; modal.value = kind; saveError.value = ''; tip.value = null
+  crossError.value = ''; activeID.value = t.id; modal.value = kind; saveError.value = ''; tip.value = null
   draft.value = { mode: t.mode, selected: [...t.selected] }
   noteDraft.value = t.note || ''
   await nextTick(); dialog.value?.showModal()
@@ -417,7 +399,7 @@ async function saveSeats() {
       const mode = draft.value.mode, selected = [...draft.value.selected]
       await backend().SaveTaskSeats(id, mode, selected)
       const task = view.value.tasks.find(t => t.id === id)
-      if (task) { task.mode = mode; task.selected = selected; task.seatValid = selected.length > 0; /* Logs and timestamps come from the persisted backend snapshot. */ }
+      if (task) { task.mode = mode; task.selected = selected; task.seatValid = selected.length > 0; /* Logs and timestamps come from the runtime backend snapshot. */ }
     }
   } catch (e) { pendingSeatSave = false; if (alive) saveError.value = failure(e) } finally { saving.value = false; if (alive) await pollProtocol() }
 }
@@ -493,6 +475,7 @@ async function deleteTask() {
             <div class="tw-search"><input v-model="search" type="search" aria-label="搜索任务" placeholder="搜索任务" title="支持搜索任务编号、微信昵称、备注或观演人" autocomplete="off" :disabled="loading" @input="tip = null"/><button v-if="search" class="tw-search-clear" type="button" aria-label="清空搜索" @click="search = ''; tip = null">清空</button></div>
             </div>
             <div class="tw-task-actions" role="group" aria-label="任务批量操作" title="批量操作作用于当前客户端的全部任务，不受搜索过滤影响">
+              <button type="button" @click="clientLogOpen = true; clientLogDialog?.showModal()">客户端日志</button>
               <button :disabled="bulkBlocked || !bulkTargets('start').length" title="启动全部已就绪且未运行的任务，不受搜索过滤影响" @click="runBulk('start')">全部启动</button>
               <button :disabled="bulkBlocked || !bulkTargets('stop').length" title="停止全部尚未停止的任务，不受搜索过滤影响" @click="runBulk('stop')">全部停止</button>
               <button :disabled="bulkBlocked || !bulkTargets('refresh').length" title="刷新全部可维护的在线任务，原运行任务完成后自动恢复" @click="runBulk('refresh')">全部刷新</button>
@@ -573,9 +556,13 @@ async function deleteTask() {
       </div>
     </section>
     <div v-if="tip" role="tooltip" class="tw-tooltip" :style="{ left: `${tip.left}px`, top: `${tip.top}px` }">{{ tip.text }}</div>
+    <dialog ref="clientLogDialog" class="tw-dialog wide" aria-labelledby="client-logs-title" @close="clientLogOpen = false">
+      <div class="tw-dialog-head"><h2 id="client-logs-title">客户端日志</h2><button type="button" aria-label="关闭" @click="clientLogDialog?.close()">×</button></div>
+      <div class="tw-dialog-content"><RuntimeLogView v-if="clientLogOpen" /></div>
+    </dialog>
     <dialog ref="dialog" class="tw-dialog" :class="{ wide: modal === 'seat' || modal === 'logs', 'tw-log-dialog': modal === 'logs', 'tw-scan-dialog': modal === 'auth' }" aria-labelledby="tw-dialog-title" @cancel.prevent="close()" @keydown="!['auth', 'note', 'people', 'recover'].includes(modal || '') && confirmDialog($event, confirmTaskDialog)">
       <template v-if="modal && active">
-      <div class="tw-dialog-head"><div><h2 id="tw-dialog-title">{{ modal === 'note' ? '任务备注' : modal === 'logs' ? '操作日志' : modal === 'seat' ? '座位要求' : modal === 'people' ? '观演人' : modal === 'delete' ? '删除任务' : modal === 'reauth' ? '确认重新授权' : '授权账号' }}</h2><p>编号 {{ active.id }}<template v-if="modal === 'logs'"> · {{ logEntries.length }} / 500 条</template><template v-if="modal === 'seat'"> · {{ view.catalog.stadium }}</template></p></div><button class="tw-close" aria-label="关闭弹窗" :disabled="saving || crossSaving || (modal === 'seat' && !!saveError)" @click="close()">×</button></div>
+      <div class="tw-dialog-head"><div><h2 id="tw-dialog-title">{{ modal === 'note' ? '任务备注' : modal === 'logs' ? '操作日志' : modal === 'seat' ? '座位要求' : modal === 'people' ? '观演人' : modal === 'delete' ? '删除任务' : modal === 'reauth' ? '确认重新授权' : '授权账号' }}</h2><p>编号 {{ active.id }}<template v-if="modal === 'seat'"> · {{ view.catalog.stadium }}</template></p></div><button class="tw-close" aria-label="关闭弹窗" :disabled="saving || crossSaving || (modal === 'seat' && !!saveError)" @click="close()">×</button></div>
         <div class="tw-dialog-content">
           <form v-if="modal === 'note'" id="task-details-form" @submit.prevent="saveDetails()">
             <fieldset :disabled="saving" class="tw-details-form">
@@ -585,17 +572,7 @@ async function deleteTask() {
               </template>
             </fieldset>
           </form>
-          <template v-if="modal === 'logs'">
-            <button v-if="newLogs" class="tw-new-logs" @click="showNewLogs">有新日志，点击查看</button>
-            <div ref="logList" class="tw-history" @scroll="logAtTop = ($event.target as HTMLElement).scrollTop < 8">
-              <p v-if="!logEntries.length" class="tw-note">暂无操作日志</p>
-              <article v-for="(entry, index) in [...logEntries].reverse()" :key="`${entry.at}-${index}`" class="tw-history-entry">
-                <div><time :datetime="entry.at">{{ fullTime(entry.at) }}</time><span class="tw-log-level" :class="entry.level || 'info'">{{ logLabels[entry.level || 'info'] || '普通' }}</span></div>
-                <p>{{ entry.text }}</p>
-              </article>
-            </div>
-            <div class="tw-copy"><span role="status">{{ copyNotice }}</span><button :disabled="!logEntries.length || copying" @click="copyLogs">{{ copying ? '正在复制…' : '复制日志' }}</button></div>
-          </template>
+          <RuntimeLogView v-if="modal === 'logs'" :key="active.id" :task-id="active.id" :entries="active.logs" />
 
           <div v-if="saveError && modal !== 'auth'" class="tw-alert" role="alert">{{ saveError }}<div v-if="modal === 'seat'" class="tw-error-actions"><button @click="saveSeats">重试保存</button><button @click="close(true)">放弃未保存更改</button></div></div>
           <template v-if="modal === 'seat'">

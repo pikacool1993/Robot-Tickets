@@ -45,15 +45,13 @@ type State struct {
 	AuthProtocol string    `json:"authProtocol"`
 }
 type Service struct {
-	feishu          *feishunotify.Manager
-	alarm           *orderalarm.Manager
-	authNotice      map[int64]authNoticeState
-	cloudSyncDone   chan struct{}
-	autoRefresh     AutoRefreshSettings
-	orderDelay      SeasonOrderDelay
-	runtimeDebug    map[int64][]runtimeDebugEntry
-	runtimeDebugQ   []runtimeDebugRef
-	runtimeDebugSeq uint64
+	feishu        *feishunotify.Manager
+	alarm         *orderalarm.Manager
+	authNotice    map[int64]authNoticeState
+	cloudSyncDone chan struct{}
+	autoRefresh   AutoRefreshSettings
+	orderDelay    SeasonOrderDelay
+
 	nextAutoRefresh time.Time
 
 	saleWake         chan struct{}
@@ -198,7 +196,7 @@ func (s *Service) importFile(path string) error {
 	}
 	s.useConfig(c)
 	s.state.Notice = "通信配置已导入，请登录；原记住的登录信息已清除"
-	s.log.Info("communication configuration imported")
+	s.log.Info("已导入客户端通信配置")
 	return nil
 }
 func (s *Service) Import(path string) error {
@@ -300,7 +298,7 @@ func (s *Service) Login(f Form) error {
 	if s.protocols != nil {
 		s.protocols.Activate(f.AuthProtocol)
 	}
-	s.log.Info("agent login succeeded")
+	s.log.Info("客户端登录成功")
 	select {
 	case s.saleWake <- struct{}{}:
 	default:
@@ -336,6 +334,9 @@ func (s *Service) clearSession(notice string) {
 	s.state.ExpiresAt = time.Time{}
 	s.state.Connection = "未登录"
 	s.state.Notice = notice
+	if notice != "" && s.log != nil {
+		s.log.Warn(notice)
+	}
 }
 func (s *Service) Logout() error {
 	s.mu.Lock()
@@ -351,7 +352,7 @@ func (s *Service) Logout() error {
 		notice = "已退出本地登录；服务端会话撤销未确认，同一实例下次登录会替换旧会话"
 	}
 	s.clearSession(notice)
-	s.log.Info("agent logged out")
+	s.log.Info("客户端已退出登录")
 	return nil
 }
 func (s *Service) monitor() {
@@ -396,8 +397,14 @@ func (s *Service) monitor() {
 				} else if errors.As(err, &apiErr) && apiErr.Status == 401 {
 					s.clearSession("账号授权或登录会话已失效，请重新登录")
 				} else if err != nil {
+					if s.state.Connection != "连接中断" && s.log != nil {
+						s.log.Warn("云端连接中断")
+					}
 					s.state.Connection = "连接中断"
 				} else {
+					if s.state.Connection == "连接中断" && s.log != nil {
+						s.log.Info("云端连接已恢复")
+					}
 					s.state.Connection = "已连接"
 				}
 			}

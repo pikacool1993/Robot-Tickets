@@ -191,73 +191,18 @@ func TestOrderFailureWaitsThenQueriesAndRematches(t *testing.T) {
 	}
 }
 
-func TestDebugOrderRequestIsWrittenToTaskLog(t *testing.T) {
+func TestDebugOrderDoesNotLogRequestBodyOrQuery(t *testing.T) {
 	s, runs, key := orderFixture(t, 1)
 	r := runs[0]
 	s.debugMode = true
-	var sentPath string
-	var sentBody orders.Request
-	s.orderClient = orderSenderFunc(func(_ context.Context, _ business.Config, _ business.Session, path string, body any) (business.OrderResult, error) {
-		sentPath = path
-		raw, err := body.(business.OrderJSONBody).OrderJSON()
-		if err != nil || json.Unmarshal(raw, &sentBody) != nil {
-			t.Fatal("invalid encoded order", err)
-		}
-		return business.OrderResult{Code: 1, OrderID: "34726"}, nil
-	})
-
-	s.submitInventoryOrder(r.ctx, r.task.ID, r, key)
-
-	encoded, err := json.Marshal(sentBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var logs []tasks.Log
-	for _, task := range s.tasks.Snapshot().Tasks {
-		if task.ID == r.task.ID {
-			logs = task.Logs
-			break
-		}
-	}
-	linkFound, paramsFound := false, false
-	for _, entry := range logs {
-		linkFound = linkFound || strings.Contains(entry.Text, "[DEBUG] N5 POST 下单请求链接："+business.N5+sentPath)
-		paramsFound = paramsFound || strings.Contains(entry.Text, "[DEBUG] N5 POST 下单请求参数："+string(encoded))
-	}
-	if !linkFound || !paramsFound {
-		t.Fatalf("debug task log missing completed request link or exact body: link=%t params=%t", linkFound, paramsFound)
-	}
-	var combined strings.Builder
-	for _, entry := range logs {
-		combined.WriteString(entry.Text)
-		combined.WriteByte('\n')
-	}
-	if strings.Contains(combined.String(), r.business.session.Token) {
-		t.Fatal("business authorization token must not be written to task logs")
-	}
-}
-
-func TestOrderRequestDetailsOmittedWhenDebugIsDisabled(t *testing.T) {
-	s, runs, key := orderFixture(t, 1)
-	r := runs[0]
-	s.orderClient = orderSenderFunc(func(context.Context, business.Config, business.Session, string, any) (business.OrderResult, error) {
+	s.orderClient = orderSenderFunc(func(_ context.Context, _ business.Config, _ business.Session, _ string, _ any) (business.OrderResult, error) {
 		return business.OrderResult{Code: 1, OrderID: "34726"}, nil
 	})
 	s.submitInventoryOrder(r.ctx, r.task.ID, r, key)
-	for _, task := range s.tasks.Snapshot().Tasks {
-		if task.ID != r.task.ID {
-			continue
-		}
-		for _, entry := range task.Logs {
-			if strings.Contains(entry.Text, "N5 POST 下单请求链接") || strings.Contains(entry.Text, "N5 POST 下单请求参数") {
-				t.Fatal("request details must not be logged when DEBUG is disabled")
-			}
-		}
-		return
+	if got := s.tasks.DebugLogs(r.task.ID); len(got) != 0 {
+		t.Fatalf("unexpected request entries: %v", got)
 	}
-	t.Fatal("task missing from task log snapshot")
 }
-
 func TestOrderInFlightIsPerTaskAndSingleSubmission(t *testing.T) {
 	s, runs, key := orderFixture(t, 2)
 	entered := make(chan int64, 2)

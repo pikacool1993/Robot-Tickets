@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeLogView from './RuntimeLogView.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { backend, type AddressForm, type AuthAttempt, type IPPoolView, type Person, type State, type Task, type TaskView } from './bridge'
 import ScanAuthorization from './ScanAuthorization.vue'
@@ -9,11 +10,15 @@ import TaskToast from './TaskToast.vue'
 import OrderAlarm from './OrderAlarm.vue'
 import { confirmDialog } from './dialogKeyboard'
 
+const clientLogDialog = ref<HTMLDialogElement>()
+const clientLogOpen = ref(false)
+const logDialogOpen = ref(false)
+
 const props = defineProps<{ state: State; page: 'tasks' | 'orders' | 'ips' }>()
 const view = ref<TaskView>()
 const salePanel = ref<InstanceType<typeof SeasonSalePanel>>()
 const ipBindings = ref<IPPoolView['bindings']>({})
-const copyNotice = ref(''), notice = ref('')
+const notice = ref('')
 const tierSaveFailed = ref(false)
 const submitting = (id: number) => ['waiting_order', 'submitting_order', 'stopping_order'].includes(run(id) || '')
 const canRefresh = (task: Task) => !submitting(task.id) && task.protocolStatus === 'alive' && task.businessStatus !== 'loading'
@@ -38,9 +43,6 @@ function refreshAll() {
   error.value = errors.join('；')
  })
 }
-function copyLogs() {
- return action(async () => { await backend().CopyTaskLogs(activeID.value); copyNotice.value = '已复制日志' }, true)
-}
 const error = ref(''), dialogError = ref(''), busy = ref(false), query = ref('')
 const result = ref<{ started: number[]; skipped: Record<string, string> }>()
 const dialog = ref<HTMLDialogElement>(), activeID = ref(0)
@@ -50,23 +52,6 @@ const active = computed(() => view.value?.tasks.find(t => t.id === activeID.valu
 const personDetails = ref(new Map<string, Person>())
 const personLoading = ref(new Set<string>())
 let detailGeneration = 0
-const logList = ref<HTMLElement | null>(null)
-const logAtTop = ref(true), newLogs = ref(false)
-
-function showNewLogs() { if (logList.value) logList.value.scrollTop = 0; logAtTop.value = true; newLogs.value = false }
-function updateView(data: TaskView) {
- const old = view.value?.tasks.find(task => task.id === activeID.value)?.latest?.at
- const scroll = logList.value?.scrollTop || 0
- const oldHeight = logList.value?.scrollHeight || 0
- view.value = data
- const latest = data.tasks.find(task => task.id === activeID.value)?.latest?.at
- if (panel.value === 'logs' && old !== latest) {
-  if (logAtTop.value) void nextTick(showNewLogs)
-  else { newLogs.value = true; void nextTick(() => { if (logList.value) logList.value.scrollTop = scroll + logList.value.scrollHeight - oldHeight }) }
- }
-}
-function onLogScroll() { logAtTop.value = (logList.value?.scrollTop || 0) < 12; if (logAtTop.value) newLogs.value = false }
-
 function clearPersonDetails() {
  detailGeneration++
  personDetails.value.clear()
@@ -112,7 +97,6 @@ function fullTime(value: string) {
  return Number.isNaN(date.getTime()) ? value : fmt.format(date)
 }
 function clock(value: string) { return fullTime(value).split(' ').at(-1) }
-const logLabels: Record<string,string> = { debug:'调试', info:'普通', success:'成功', warning:'警告', error:'错误' }
 const rows = computed(() => {
  const q = query.value.trim().toLowerCase()
  return (view.value?.tasks || []).filter(t => !q || [String(t.id), t.wechatNickname, t.note, ...(t.viewerNames || []), ...(t.tierNames || [])].some(x => x?.toLowerCase().includes(q)))
@@ -132,11 +116,12 @@ function status(t: Task) {
  if (run(t.id) === 'waiting_order') return '等待首次下单时间'
  if (run(t.id) === 'submitting_order') return '正在创建订单'
  if (run(t.id) === 'stopping_order') return '正在等待下单结果'
- if (run(t.id) === 'order_created') return '待支付'
+ if (run(t.id) === 'order_created') return '订单已创建'
  if (run(t.id) === 'order_save_error') return '订单保存失败'
  if (run(t.id) === 'member_error') return '观演人需处理'
  if (run(t.id) === 'sale_ready') return '已抽中档位'
  if (run(t.id) === 'stock_error') return '查询库存失败'
+ if (run(t.id) === 'session_expired') return '会话已失效'
  if (run(t.id) === 'maintenance') return '维护中'
  if (run(t.id) === 'maintenance_failed') return '维护失败'
  if (t.protocolStatus === 'expired') return '需重新授权'
@@ -153,7 +138,7 @@ async function refresh() {
  if (polling) return
  polling = true
  try {
-  updateView(await backend().GetTasks())
+  view.value = await backend().GetTasks()
   now.value = Date.now()
   if (dialog.value?.open && panel.value === 'auth' && attempt.value && !['failed','confirmed','cancelled','expired','timeout'].includes(attempt.value.status)) {
    const id = activeID.value
@@ -171,9 +156,8 @@ async function action(fn: () => Promise<unknown>, inDialog = false) {
 }
 async function open(t: Task, mode: typeof panel.value) {
  clearPersonDetails()
- newLogs.value = false; logAtTop.value = true
- activeID.value = t.id; panel.value = mode; dialogError.value = ''; attempt.value = undefined
- copyNotice.value = ''; tierSaveFailed.value = false
+ activeID.value = t.id; panel.value = mode; logDialogOpen.value = mode === 'logs'; dialogError.value = ''; attempt.value = undefined
+ tierSaveFailed.value = false
  picked.value = [...(t.tierNames || [])]
  names.value = [t.viewerNames?.[0] || '', t.viewerNames?.[1] || '']
  address.value = t.shippingAddress ? { ...t.shippingAddress.form } : emptyAddress()
@@ -247,9 +231,9 @@ function toggleTask(task: Task) {
  return launch(task.id)
 }
 function taskTone(t: Task) {
- if (['stock_error', 'maintenance_failed', 'member_error', 'order_save_error'].includes(run(t.id) || '') || result.value?.skipped[t.id] || ['需重新授权', '需处理', '待配置'].includes(status(t))) return 'warning'
+ if (view.value?.runs[t.id]?.message || ['stock_error', 'maintenance_failed', 'member_error', 'order_save_error'].includes(run(t.id) || '') || result.value?.skipped[t.id] || ['需重新授权', '需处理', '待配置'].includes(status(t))) return 'warning'
  if (locked(t.id) || ['检查中', '准备中', '待就绪'].includes(status(t))) return 'pending'
- return ['已就绪', '待支付'].includes(status(t)) ? 'ready' : 'neutral'
+ return ['已就绪', '订单已创建'].includes(status(t)) ? 'ready' : 'neutral'
 }
 onMounted(() => {
  void refresh().catch(e => { error.value = message(e) })
@@ -291,6 +275,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
               </div>
             </div>
             <div class="tw-task-actions" role="group" aria-label="任务批量操作">
+              <button type="button" @click="clientLogOpen = true; clientLogDialog?.showModal()">客户端日志</button>
               <button :disabled="busy || !view?.tasks.some(t => !locked(t.id) && !['order_created', 'order_save_error'].includes(run(t.id) || ''))" title="检查全部任务，不受搜索过滤影响" @click="launch(0)">全部启动</button>
               <button :disabled="busy || !view?.tasks.some(t => locked(t.id))" @click="action(() => backend().StopSeasonTasks(0))">全部停止</button>
               <button :disabled="busy || !view?.tasks.some(canRefresh)" @click="refreshAll">全部刷新</button>
@@ -320,7 +305,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <div class="tw-account-title"><strong :title="task.wechatNickname">{{ task.wechatNickname || (task.protocolStatus ? '已绑定账号' : '尚未授权') }}</strong></div>
             <span class="tw-ip-exits" :title="ipLabel(task.id)">{{ ipLabel(task.id) }}</span>
             <div class="tw-account-badges">
-              <span class="tw-status" :title="result?.skipped[task.id] || view?.runs[task.id]?.orderId || (task.paused && task.protocolStatus === 'alive' ? '点击刷新可恢复业务维护' : task.businessMessage)"><span class="tw-status-dot" aria-hidden="true"></span>{{ status(task) }}</span>
+              <span class="tw-status" :title="view?.runs[task.id]?.message || result?.skipped[task.id] || view?.runs[task.id]?.orderId || (task.paused && task.protocolStatus === 'alive' ? '点击刷新可恢复业务维护' : task.businessMessage)"><span class="tw-status-dot" aria-hidden="true"></span>{{ status(task) }}</span>
               <span class="tw-account-connection">
                 <span class="tw-account-state" :class="{ online: task.protocolStatus === 'alive' }">{{ task.protocolStatus === 'alive' ? '微信在线' : task.protocolStatus === 'expired' ? '授权失效' : task.protocolStatus ? '微信待检查' : '未绑定微信' }}</span>
                 <span class="tw-account-protocol">{{ state.authProtocol === 'yyb' ? 'YYB' : '微信协议' }}</span>
@@ -341,13 +326,13 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
           <button class="tw-summary tw-note-summary" :disabled="busy" aria-haspopup="dialog" :title="task.note || '添加备注或特殊说明'" @click="open(task, 'note')">
             <span class="tw-field">备注</span><span class="tw-value">{{ task.note || '添加备注或特殊说明' }}</span>
           </button>
-          <button class="tw-log" :class="{ 'tw-log-error': result?.skipped[task.id] || ['error', 'warning'].includes(task.latest?.level || '') }" type="button" :disabled="busy" aria-haspopup="dialog" :aria-label="'查看任务 ' + task.id + ' 的操作日志'" :title="result?.skipped[task.id] || task.latest?.text || '查看操作日志'" @click="open(task, 'logs')">
-            <span v-if="result?.skipped[task.id]">{{ result.skipped[task.id] }}</span>
+          <button class="tw-log" :class="{ 'tw-log-error': view?.runs[task.id]?.message || result?.skipped[task.id] || ['error', 'warning'].includes(task.latest?.level || '') }" type="button" :disabled="busy" aria-haspopup="dialog" :aria-label="'查看任务 ' + task.id + ' 的操作日志'" :title="view?.runs[task.id]?.message || result?.skipped[task.id] || task.latest?.text || '查看操作日志'" @click="open(task, 'logs')">
+            <span v-if="view?.runs[task.id]?.message || result?.skipped[task.id]">{{ view?.runs[task.id]?.message || result?.skipped[task.id] }}</span>
             <template v-else-if="task.latest"><time :datetime="task.latest.at">{{ clock(task.latest.at) }}</time><span>{{ task.latest.text }}</span></template>
             <span v-else>暂无操作日志</span>
           </button>
           <div class="tw-task-operations" role="group" :aria-label="'任务 ' + task.id + ' 操作'">
-            <button class="tw-start" :disabled="busy || ['stopping_order', 'order_save_error'].includes(run(task.id) || '')" @click="toggleTask(task)">{{ run(task.id) === 'order_created' ? '再次购票' : locked(task.id) ? '停止' : '启动' }}</button>
+            <button class="tw-start" :disabled="busy || ['stopping_order', 'order_save_error', 'session_expired'].includes(run(task.id) || '')" @click="toggleTask(task)">{{ run(task.id) === 'order_created' ? '再次购票' : locked(task.id) ? '停止' : '启动' }}</button>
             <button :disabled="busy || !canRefresh(task)" :title="task.paused ? '恢复业务维护并刷新观演人' : '刷新参考观演人名单'" @click="action(() => backend().RefreshReferencePeople(task.id))">{{ task.businessStatus === 'loading' ? '刷新中…' : '刷新' }}</button>
             <button :disabled="busy || task.businessStatus === 'loading' || submitting(task.id)" @click="openAuth(task)">{{ task.protocolStatus ? '重新授权' : '开始授权' }}</button>
             <button :disabled="busy" :title="ipLabel(task.id)" @click="switchIP(task.id)">切换 IP</button>
@@ -357,10 +342,14 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
       </div>
     </section>
 
-    <dialog ref="dialog" class="tw-dialog" :class="{ wide: panel === 'tiers' || panel === 'logs', 'tw-log-dialog': panel === 'logs', 'tw-scan-dialog': panel === 'auth' }" aria-labelledby="tw-dialog-title" @close="clearPersonDetails" @cancel.prevent="closeDialog()" @keydown="['tiers', 'logs', 'reauth', 'delete'].includes(panel) && confirmDialog($event, confirmTaskDialog)">
+    <dialog ref="clientLogDialog" class="tw-dialog wide" aria-labelledby="client-logs-title" @close="clientLogOpen = false">
+      <div class="tw-dialog-head"><h2 id="client-logs-title">客户端日志</h2><button type="button" aria-label="关闭" @click="clientLogDialog?.close()">×</button></div>
+      <div class="tw-dialog-content"><RuntimeLogView v-if="clientLogOpen" /></div>
+    </dialog>
+    <dialog ref="dialog" class="tw-dialog" :class="{ wide: panel === 'tiers' || panel === 'logs', 'tw-log-dialog': panel === 'logs', 'tw-scan-dialog': panel === 'auth' }" aria-labelledby="tw-dialog-title" @close="clearPersonDetails(); logDialogOpen = false" @cancel.prevent="closeDialog()" @keydown="['tiers', 'logs', 'reauth', 'delete'].includes(panel) && confirmDialog($event, confirmTaskDialog)">
       <template v-if="active">
         <div class="tw-dialog-head">
-          <div><h2 id="tw-dialog-title">{{ labels[panel] }}</h2><p>编号 {{ activeID }}<template v-if="panel === 'logs'"> · {{ active.logs?.length || 0 }} / 500 条</template></p></div>
+          <div><h2 id="tw-dialog-title">{{ labels[panel] }}</h2><p>编号 {{ activeID }}</p></div>
           <button class="tw-close" type="button" aria-label="关闭弹窗" :disabled="busy || tierSaveFailed" @click="closeDialog()">×</button>
         </div>
         <div class="tw-dialog-content">
@@ -438,18 +427,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <p>任务 {{ state.clientNumber }}-{{ activeID }} 已登录协议账号，确认重新扫码授权吗？</p>
             <p class="tw-note">新授权成功后才会替换绑定。</p>
           </template>
-          <button v-if="newLogs && panel === 'logs'" class="tw-new-logs" type="button" @click="showNewLogs">有新日志，点击查看</button>
-          <div v-if="panel === 'logs'" ref="logList" class="tw-history" @scroll="onLogScroll">
-            <p v-if="!active.logs?.length" class="tw-note">暂无操作日志</p>
-            <article v-for="(log, i) in [...(active.logs || [])].reverse()" :key="i" class="tw-history-entry">
-              <div><time :datetime="log.at">{{ fullTime(log.at) }}</time><span class="tw-log-level" :class="log.level || 'info'">{{ logLabels[log.level || 'info'] || '普通' }}</span></div>
-              <p>{{ log.text }}</p>
-            </article>
-          </div>
-          <div v-if="panel === 'logs'" class="tw-copy">
-            <span role="status">{{ copyNotice }}</span>
-            <button :disabled="busy || !active.logs?.length" @click="copyLogs">{{ busy ? '正在复制…' : '复制日志' }}</button>
-          </div>
+          <RuntimeLogView v-if="logDialogOpen && panel === 'logs'" :key="activeID" :task-id="activeID" :entries="active.logs" />
         </div>
         <div class="tw-dialog-footer">
           <span role="status" aria-live="polite">{{ busy ? '处理中…'  : panel === 'tiers' && !locked(activeID) ? '修改自动保存' : '' }}</span>

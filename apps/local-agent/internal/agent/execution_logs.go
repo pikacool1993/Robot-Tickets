@@ -12,7 +12,7 @@ type executionLog struct {
 	at      time.Time
 }
 
-// One FIFO writer keeps disk I/O out of execution goroutines and s.mu.
+// One FIFO writer keeps task log updates off execution goroutines and out of s.mu.
 // Producers must finish before waiting for the writer during shutdown.
 type executionLogs struct {
 	mu      sync.Mutex
@@ -55,7 +55,7 @@ func (s *Service) writeExecutionLogs() {
 				err = s.tasks.AppendLogAt(entry.taskID, entry.level, entry.message, entry.at)
 			}
 			if err != nil && s.log != nil {
-				s.log.Warn("execution task log persistence failed", "task_id", entry.taskID)
+				s.log.Warn("execution task log skipped", "task_id", entry.taskID)
 			}
 		}
 	}

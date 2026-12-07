@@ -96,7 +96,9 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 	address := task.ShippingAddress.Form
 	names := append([]string(nil), task.ViewerNames...)
 	previous := s.saleRuns[id]
-	s.saleRuns[id] = seasonRun{Status: "checking_members", Tier: &tier, request: ctx, cancel: cancel, infoLoaded: true, orderTarget: previous.orderTarget, orderTargetSet: previous.orderTargetSet}
+	previous.Status, previous.Tier = "checking_members", &tier
+	previous.request, previous.cancel = ctx, cancel
+	s.saleRuns[id] = previous
 	s.businessWG.Add(1)
 	go func() {
 		defer s.businessWG.Done()
@@ -122,16 +124,21 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 			return
 		}
 		var apiError *business.APIError
+		if s.pauseExpiredSeasonSessionLocked(id, err) {
+			s.mu.Unlock()
+			return
+		}
 		if errors.As(err, &apiError) && apiError.HTTP == 200 && apiError.Code == 2 {
 			s.finishSeasonStockLocked(id, seasonRun{Status: "member_error"}, "购票账号需完成实名认证")
 			s.mu.Unlock()
 			return
 		}
 		if err != nil || lookupErr != nil {
-			s.retrySeasonOrderLocked(id, time.Second, "实时观演人查询失败，继续监控库存")
+			s.retrySeasonOrderLocked(id, time.Second, "实时观演人", seasonFailureMessage("实时观演人查询失败，继续监控库存", err))
 			s.mu.Unlock()
 			return
 		}
+		s.clearSeasonRetryLocked(id, "实时观演人")
 		members, err := matchSeasonMembers(names, candidates)
 		if err != nil {
 			s.finishSeasonStockLocked(id, seasonRun{Status: "member_error"}, err.Error())
@@ -143,6 +150,9 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 		run.Tier = &tier
 		s.saleRuns[id] = run
 		target := run.orderTarget
+		if time.Until(target) > 0 {
+			_ = s.tasks.AppendLog(id, "info", "成员资料已就绪，等待首次提交")
+		}
 		s.mu.Unlock()
 
 		if !target.IsZero() {
@@ -179,6 +189,7 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 		s.seasonSubmitting[id] = true
 		at := s.seasonSaleAtLocked(time.Now()).Now
 		run = s.saleRuns[id]
+		_ = s.tasks.AppendLog(id, "info", "正在提交套票订单："+tier.Name)
 		run.Status = "submitting_order"
 		run.Tier = &tier
 		run.infoLoaded = true
@@ -196,6 +207,7 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 		run = s.saleRuns[id]
 		if err == nil && result.ID != "" {
 			record := SeasonOrder{ID: result.ID, TaskID: id, SaleName: sale.Name, TierName: tier.Name, ViewerNames: names, CreatedAt: at}
+			_ = s.tasks.AppendLog(id, "success", "套票订单已创建："+record.ID+" · "+tier.Name)
 			raw, saveErr := json.Marshal(record)
 			if saveErr == nil {
 				saveErr = s.saveSeasonOrder(orderOwner, sale.SaleAt, record, raw)
@@ -210,12 +222,13 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 					Text: fmt.Sprintf("【套票订单创建成功】\n客户端：%s\n任务：#%d\n开售：%s\n套票档位：%s\n观演人：%s\n订单号：%s", s.state.ClientNumber, id, sale.Name, tier.Name, strings.Join(names, "、"), result.ID),
 				})
 			}
-			status, message := "order_created", "套票订单已创建，待支付 · "+record.ID
+			status := "order_created"
 			if saveErr != nil {
-				status, message = "order_save_error", "套票订单已创建，本地保存失败 · "+record.ID
+				status = "order_save_error"
+				_ = s.tasks.AppendLog(id, "warning", "套票订单本地保存失败："+record.ID)
 			}
 			if run.request == ctx {
-				s.finishSeasonStockLocked(id, seasonRun{Status: status, Tier: &tier, OrderID: record.ID}, message)
+				s.saleRuns[id] = seasonRun{Status: status, Tier: &tier, OrderID: record.ID}
 			}
 			return
 		}
@@ -231,22 +244,28 @@ func (s *Service) startSeasonOrderLocked(task tasks.Task, tier business.SeasonTi
 			s.advanceSeasonLocked(time.Now())
 			return
 		}
+		if s.pauseExpiredSeasonSessionLocked(id, err) {
+			return
+		}
 		message := "套票下单结果未确认，继续监控库存"
 		if result.StockShortage {
 			message = "套票库存不足，继续监控库存"
+		} else if result.Message != "" && errors.As(err, &apiError) && !business.IsTokenExpired(err) {
+			message = "套票下单失败，继续监控库存"
 		}
-		if err != nil {
-			message += " · " + err.Error()
+		message = seasonFailureMessage(message, err)
+		if result.Message != "" {
+			message += " · " + result.Message
 		}
-		s.retrySeasonOrderLocked(id, result.RetryAfter, message)
+		s.retrySeasonOrderLocked(id, result.RetryAfter, "套票下单", message)
 	}()
 }
 
-func (s *Service) retrySeasonOrderLocked(id int64, delay time.Duration, message string) {
+func (s *Service) retrySeasonOrderLocked(id int64, delay time.Duration, stage, message string) {
 	if delay <= 0 {
 		delay = time.Second
 	}
-	_ = s.tasks.AppendLog(id, "warning", message)
+	s.recordSeasonRetryLocked(id, stage, message)
 	run := s.saleRuns[id]
 	run.resumeAt = time.Now().Add(delay)
 	s.saleRuns[id] = run

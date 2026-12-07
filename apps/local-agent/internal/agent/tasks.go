@@ -159,3 +159,12 @@ func (s *Service) SaveTaskNote(id int64, note string) error {
 	}
 	return s.tasks.SaveNote(id, note)
 }
+
+func (s *Service) TaskDebugLogs(id int64) ([]tasks.Log, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return nil, err
+	}
+	return s.tasks.DebugLogs(id), nil
+}

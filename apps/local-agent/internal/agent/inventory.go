@@ -12,11 +12,13 @@ import (
 	"robot/apps/local-agent/internal/business"
 	"robot/apps/local-agent/internal/inventory"
 	"robot/apps/local-agent/internal/tasks"
+	"strings"
 	"sync"
 	"time"
 )
 
 type inventoryRun struct {
+	priceRelaxed      bool
 	feishuBlocked     bool
 	simulationQueries int
 	simulated         bool
@@ -203,6 +205,9 @@ func (s *Service) SyncInventoryClock() error {
 	}
 	if err != nil || response.MS <= 0 {
 		s.inventory.syncError = "时间同步失败，可重试校准"
+		if s.log != nil {
+			s.log.Warn(s.inventory.syncError)
+		}
 		if err != nil {
 			return err
 		}
@@ -295,7 +300,11 @@ func (s *Service) reconcileInventoryLocked() {
 	}
 }
 func (s *Service) StartInventory(id int64) error {
-	return s.startInventory(id, false)
+	err := s.startInventory(id, false)
+	if err != nil {
+		_ = s.tasks.AppendLog(id, "warning", "未启动："+err.Error())
+	}
+	return err
 }
 
 func (s *Service) startInventory(id int64, realtime bool) error {
@@ -575,6 +584,7 @@ func (s *Service) inventoryDueLocked(id int64, r *inventoryRun) {
 		plan.MatchID = r.match.ID
 		plan.ObservedAt = s.calibratedNowLocked()
 		r.plan = &plan
+		s.queueExecutionLog(id, "info", "首次提交使用预设票区："+inventoryPlanLabel(plan))
 	}
 	s.stageInventoryOrderLocked(id, r)
 }
@@ -603,6 +613,10 @@ func (s *Service) deliverInventoryLocked(source int64, regions []inventory.Regio
 		matcher := r.stockMatcher()
 		if r.task.RelaxSeats && !at.Before(r.match.SaleAt.Add(time.Duration(r.task.RelaxAfterSec)*time.Second)) {
 			matcher = inventory.NewPriceMatcher(r.catalog, r.task)
+			if !r.priceRelaxed {
+				r.priceRelaxed = true
+				s.queueExecutionLog(id, "info", "已按价格范围放宽票区")
+			}
 		}
 		plan, ok := matcher.Match(regions, len(r.task.PeopleSelected), r.task.AllowCross, nil)
 		if !ok {
@@ -615,7 +629,11 @@ func (s *Service) deliverInventoryLocked(source int64, regions []inventory.Regio
 		plan.MatchID = r.match.ID
 		plan.ObservedAt = at
 		if s.acceptInventoryPlanLocked(id, r, plan) {
-			message := fmt.Sprintf("库存匹配成功：%d人，来源 %s", len(r.task.PeopleSelected), plan.Source)
+			origin := "其他任务共享"
+			if source == id {
+				origin = "本任务查询"
+			}
+			message := "命中库存：" + inventoryPlanLabel(plan) + " · " + origin
 			s.queueExecutionLog(id, "success", message)
 		}
 	}
@@ -630,6 +648,9 @@ func (s *Service) acceptInventoryPlanLocked(id int64, r *inventoryRun, plan inve
 	r.queryCancel()
 	r.status = "ready"
 	r.message = "已命中库存，等待首次提交时间"
+	if r.early {
+		s.queueExecutionLog(id, "info", "已命中库存，等待首次提交")
+	}
 	if !r.early {
 		s.stageInventoryOrderLocked(id, r)
 	}
@@ -644,6 +665,9 @@ func (s *Service) pollInventory(id int64, r *inventoryRun, ctx context.Context, 
 		if ctx.Err() != nil || !s.validInventoryLocked(id, r) || r.plan != nil || (r.status != "waiting" && r.status != "monitoring") {
 			s.mu.Unlock()
 			return
+		}
+		if r.status == "waiting" {
+			s.queueExecutionLog(id, "info", "已到开售时间，开始查询实时库存")
 		}
 		r.status = "monitoring"
 		r.message = "正在查询实时库存"
@@ -724,9 +748,7 @@ func (s *Service) recordInventoryQueryErrorLocked(id int64, r *inventoryRun, err
 		message = fmt.Sprintf("库存查询异常（HTTP %d，业务码 %d），按配置间隔继续查询", apiErr.HTTP, apiErr.Code)
 	}
 	r.message = message
-	if r.queryError != message {
-		s.queueExecutionLog(id, "warning", message)
-	}
+	_ = s.tasks.AppendRetryLog(id, message)
 	r.queryError = message
 }
 
@@ -758,4 +780,12 @@ func readDefaultStock(path string) ([]byte, error) {
 	}
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, (2<<20)+1))
+}
+
+func inventoryPlanLabel(plan inventory.Plan) string {
+	parts := make([]string, 0, len(plan.Parts))
+	for _, part := range plan.Parts {
+		parts = append(parts, fmt.Sprintf("%s区 %d 张", part.Region.Name, part.Quantity))
+	}
+	return strings.Join(parts, " + ")
 }

@@ -63,7 +63,6 @@ func (s *Service) TaskView() (SeasonView, error) {
 		runs[id] = r
 	}
 	view := s.taskViewLocked()
-	s.mergeRuntimeDebugLogs(&view)
 	return SeasonView{View: view, Sale: s.seasonSaleAtLocked(now), Runs: runs, AutoRefresh: s.autoRefresh, OrderDelay: s.orderDelay}, nil
 }
 func (s *Service) taskViewLocked() tasks.View {
@@ -153,4 +152,13 @@ func (s *Service) SaveTaskAddress(id int64, address *tasks.ShippingAddress) erro
 		return err
 	}
 	return s.tasks.SaveAddress(id, address)
+}
+
+func (s *Service) TaskDebugLogs(id int64) ([]tasks.Log, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return nil, err
+	}
+	return s.tasks.DebugLogs(id), nil
 }

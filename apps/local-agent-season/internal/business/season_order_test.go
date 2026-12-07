@@ -15,6 +15,7 @@ import (
 func TestSeasonPurchaseWireContract(t *testing.T) {
 	var calls []string
 	response := "{\"code\":1,\"data\":9007199254740993}"
+	status := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.URL.Path)
 		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer test-session" || r.URL.Query().Get("lid2") != "42" {
@@ -53,6 +54,7 @@ func TestSeasonPurchaseWireContract(t *testing.T) {
 			if err := decoder.Decode(&body); err != nil || !reflect.DeepEqual(body, want) {
 				t.Errorf("invalid order body: %#v, %v", body, err)
 			}
+			w.WriteHeader(status)
 			fmt.Fprint(w, response)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
@@ -90,5 +92,50 @@ func TestSeasonPurchaseWireContract(t *testing.T) {
 	want := []string{"/fc/wx_api/v1/Open/getDefaultInfo", "/fc/wx_api/v1/GroupTicket/getMemberListAndNotice", "/fc/wx_api/v1/GroupTicket/createGroupTicketOrder", "/fc/wx_api/v1/GroupTicket/createGroupTicketOrder"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("unexpected call sequence %v", calls)
+	}
+	response = `{"code":2,"msg":"创建订单失败！","interval":5}`
+	result, err = submit()
+	if err == nil || result.StockShortage || result.Message != "创建订单失败！" || result.RetryAfter != 5*time.Second {
+		t.Fatalf("invalid ordinary failure: %+v %v", result, err)
+	}
+	status, response = http.StatusUnauthorized, `{"code":-1,"interval":""}`
+	if _, err = submit(); !IsSeasonSessionExpired(err) {
+		t.Fatalf("expected business session expiration even with HTTP 401, got %v", err)
+	}
+	response = "Unauthorized"
+	if _, err = submit(); !IsTokenExpired(err) || IsSeasonSessionExpired(err) {
+		t.Fatalf("expected a standalone HTTP 401, got %v", err)
+	}
+}
+
+func TestSeasonReadRequestsDistinguishHTTP401FromSessionExpiration(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		expired bool
+	}{
+		{name: "standalone HTTP 401", body: "Unauthorized"},
+		{name: "business code takes precedence", body: `{"code":-1}`, expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			client := NewClient()
+			defer client.Close()
+			client.base = server.URL
+			ctx, cfg := t.Context(), config()
+			session := Session{Token: "test-session", UserID: "42"}
+			_, infoErr := client.SeasonInfo(ctx, cfg, session)
+			_, stockErr := client.SeasonStock(ctx, cfg, session)
+			_, membersErr := client.SeasonMembers(ctx, cfg, session, 57)
+			for _, err := range []error{infoErr, stockErr, membersErr} {
+				if !IsTokenExpired(err) || IsSeasonSessionExpired(err) != tc.expired {
+					t.Fatalf("unexpected error classification: %v", err)
+				}
+			}
+		})
 	}
 }

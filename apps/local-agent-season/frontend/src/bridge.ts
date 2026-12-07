@@ -1,6 +1,6 @@
 export interface State { configured: boolean; serverURL: string; instanceID: string; loggedIn: boolean; agentName: string; clientNumber: string; expiresAt: string; connection: string; notice: string; authProtocol: 'wechat' | 'yyb' | '' }
 export interface Form { username: string; password: string; client_number: string; remember: boolean; auth_protocol: 'wechat' | 'yyb' | ''; proxy?: string; confirmRestart?: boolean; resetTaskIDs?: boolean }
-export interface TaskLog { at: string; text: string; level?: string }
+export interface TaskLog { id: number; count: number; at: string; text: string; level?: string }
 export interface AddressForm { province: string; city: string; district: string; address: string; name: string; phone: string; region: string[] }
 export interface ShippingAddress { form: AddressForm }
 export interface Person { id: string; name: string; card: string; phone: string; self: boolean }
@@ -15,7 +15,7 @@ export interface AutoRefreshSettings { enabled: boolean; intervalMinutes: number
 export interface SeasonOrderDelay { orderMinMS: number; orderMaxMS: number }
 export interface FeishuStatus { enabled:boolean; configured:boolean; maskedWebhook:string; orderCreated:boolean; authExpired:boolean; syncedAt:string; syncError:string; lastResult:string; lastError:string; lastAt:string; pending:number; retryAt:string }
 export interface OrderAlarmStatus { enabled: boolean; active: boolean; preview: boolean; count: number; error: string }
-export interface TaskView { autoRefresh: AutoRefreshSettings; orderDelay: SeasonOrderDelay; catalog: { season: number; tiers: SeasonTier[] }; configError: string; tasks: Task[]; sale: { name: string; sale_at: string; enabled: boolean; now: string; status: string }; runs: Record<number, { status: string; orderId?: string; tier?: { id: number; name: string; inventory: number } }> }
+export interface TaskView { autoRefresh: AutoRefreshSettings; orderDelay: SeasonOrderDelay; catalog: { season: number; tiers: SeasonTier[] }; configError: string; tasks: Task[]; sale: { name: string; sale_at: string; enabled: boolean; now: string; status: string }; runs: Record<number, { status: string; message?: string; orderId?: string; tier?: { id: number; name: string; inventory: number } }> }
 export interface StartResult { started: number[]; skipped: Record<string, string> }
 export interface SeasonOrder { id: string; taskId: number; saleName: string; tierName: string; viewerNames: string[]; createdAt: string }
 interface Backend {
@@ -27,7 +27,7 @@ interface Backend {
 
  GetState(): Promise<State>; GetRememberedForm(): Promise<Form>; Login(form: Form): Promise<void>; Logout(): Promise<void>; ImportConfig(): Promise<void>
  GetTasks(): Promise<TaskView>; CreateTask(): Promise<Task>; DeleteTask(id: number): Promise<void>
- SaveSeasonSelection(id: number, tiers: string[], names: string[]): Promise<void>; SaveTaskAddress(id: number, address: ShippingAddress | null): Promise<void>; SaveTaskNote(id: number, note: string): Promise<void>; CopyTaskLogs(id: number): Promise<void>
+ SaveSeasonSelection(id: number, tiers: string[], names: string[]): Promise<void>; SaveTaskAddress(id: number, address: ShippingAddress | null): Promise<void>; SaveTaskNote(id: number, note: string): Promise<void>; CopyTaskLogs(id: number): Promise<void>; GetClientLogs(): Promise<TaskLog[]>; GetTaskDebugLogs(id: number): Promise<TaskLog[]>; CopyRuntimeLogs(id: number): Promise<void>
  StartSeasonTasks(id: number): Promise<StartResult>; StopSeasonTasks(id: number): Promise<void>; RefreshSeasonSale(): Promise<void>
  PrepareSeasonRepurchase(id: number): Promise<void>
  GetProtocolProxy(kind: string): Promise<string>; GetProtocolStatus(): Promise<ProtocolStatus>; ControlProtocol(action: string, confirmed: boolean): Promise<void>; BeginAuthorization(id: number): Promise<AuthAttempt>; GetAuthorization(id: number): Promise<AuthAttempt>; RefreshReferencePeople(id: number): Promise<void>

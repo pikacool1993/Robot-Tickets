@@ -33,10 +33,6 @@ func (s *Service) EnableProtocols() error {
 		return e
 	}
 	m.OnTaskLog = func(id int64, level, text string) {
-		if level == "debug" {
-			s.appendRuntimeDebugLog(id, text)
-			return
-		}
 		if err := s.tasks.AppendLog(id, level, text); err != nil {
 			s.log.Warn("task log persistence failed")
 		}
@@ -77,7 +73,11 @@ func (s *Service) ControlProtocol(action string, confirmed bool) error {
 	if confirmed && (action == "stop" || action == "restart") {
 		s.cancelSeasonRunsLocked()
 	}
-	return s.protocols.Control(ctx, s.state.AuthProtocol, action, confirmed)
+	err := s.protocols.Control(ctx, s.state.AuthProtocol, action, confirmed)
+	if err != nil && s.log != nil {
+		s.log.Warn("协议服务操作失败：" + action)
+	}
+	return err
 }
 func (s *Service) BeginAuthorization(id int64) (protocols.Attempt, error) {
 	s.mu.Lock()

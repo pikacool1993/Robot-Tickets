@@ -201,22 +201,6 @@ func (s *Service) submitInventoryOrder(ctx context.Context, id int64, r *invento
 	r.orderPrepared, r.orderInFlight, r.status, r.message = true, true, "submitting", "正在创建订单"
 	r.orderDone = make(chan struct{})
 	r.stopRequested = false
-	if s.debugMode {
-		if raw, marshalErr := request.OrderJSON(); marshalErr == nil {
-			requestLabel := "N5"
-			if r.simulated {
-				requestLabel = "模拟验收拦截 N5（未发送）"
-			}
-			for _, message := range []string{
-				"[DEBUG] " + requestLabel + " POST 下单请求链接：" + business.N5 + path,
-				"[DEBUG] " + requestLabel + " POST 下单请求参数：" + string(raw),
-			} {
-				if err := s.tasks.AppendLog(id, "debug", message); err != nil && s.log != nil {
-					s.log.Warn("order request task log persistence failed", "task_id", id)
-				}
-			}
-		}
-	}
 	statusMessage := r.message
 	s.queueExecutionLog(id, "info", statusMessage)
 	s.mu.Unlock()
@@ -242,6 +226,7 @@ func (s *Service) submitInventoryOrder(ctx context.Context, id int64, r *invento
 	// but stale callbacks never resume polling or overwrite a stopped run's UI.
 	created := sendErr == nil && result.Code == 1 && result.OrderID != ""
 	if created {
+		_ = s.tasks.AppendLog(id, "success", "订单已创建："+result.OrderID+" · "+inventoryPlanLabel(submittedPlan))
 		s.clearSubmissionLocked(id)
 		s.saveCreatedOrderLocked(id, r, submittedPlan, result.OrderID, session.Token, pending.Viewers, orderIP)
 		record := *r.order
@@ -288,7 +273,9 @@ func (s *Service) submitInventoryOrder(ctx context.Context, id int64, r *invento
 			r.status, r.message, r.manualPaused = "stopped", "已停止", ""
 			s.clearSubmissionLocked(id)
 		}
-		_ = s.tasks.AppendLog(id, "info", r.message)
+		if !created {
+			_ = s.tasks.AppendLog(id, "info", r.message)
+		}
 		return true
 	}
 	if ctx.Err() != nil || !s.validInventoryLocked(id, r) || r.status != "submitting" {
@@ -297,7 +284,6 @@ func (s *Service) submitInventoryOrder(ctx context.Context, id int64, r *invento
 	// A validated success and order ID always win over message classification.
 	if created {
 		r.status, r.message = "order_created", "创建成功／待支付，订单号："+result.OrderID
-		_ = s.tasks.AppendLog(id, "success", r.message)
 		return true
 	}
 	// Explicit purchase restrictions take precedence over code-based delays.
@@ -727,7 +713,7 @@ func (s *Service) orderCooldownReasonLocked(id int64, r *inventoryRun, delay tim
 	r.status = "order_cooldown"
 	r.retryAt = s.calibratedNowLocked().Add(delay)
 	r.message = fmt.Sprintf("%s，等待 %g 秒后恢复库存查询", reason, delay.Seconds())
-	_ = s.tasks.AppendLog(id, "warning", r.message)
+	_ = s.tasks.AppendRetryLog(id, r.message)
 	s.inventory.wg.Add(1)
 	go func() {
 		defer s.inventory.wg.Done()
@@ -744,7 +730,6 @@ func (s *Service) orderCooldownReasonLocked(id int64, r *inventoryRun, delay tim
 		r.status, r.message = "monitoring", "等待结束，恢复库存查询"
 		qctx, cancel := context.WithCancel(r.ctx)
 		r.queryCancel = cancel
-		_ = s.tasks.AppendLog(id, "info", r.message)
 		s.mu.Unlock()
 		s.pollInventory(id, r, qctx, time.Now())
 	}()

@@ -73,7 +73,11 @@ func (s *Service) ControlProtocol(action string, confirmed bool) error {
 	if confirmed && (action == "stop" || action == "restart") {
 		s.cancelInventoryLocked()
 	}
-	return s.protocols.Control(ctx, s.state.AuthProtocol, action, confirmed)
+	err := s.protocols.Control(ctx, s.state.AuthProtocol, action, confirmed)
+	if err != nil && s.log != nil {
+		s.log.Warn("协议服务操作失败：" + action)
+	}
+	return err
 }
 func (s *Service) BeginAuthorization(id int64) (protocols.Attempt, error) {
 	if err := s.claimMaintenance(id); err != nil {

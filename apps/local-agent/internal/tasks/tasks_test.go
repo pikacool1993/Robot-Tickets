@@ -30,7 +30,7 @@ func TestDeferredLogKeepsEventOrderLatestAndRetention(t *testing.T) {
 		addLogAt(&task, "info", fmt.Sprint(i), base.Add(time.Duration(i+2)*time.Second))
 	}
 	addLogAt(&task, "info", "late old event", base.Add(-time.Second))
-	if len(task.Logs) != 500 || task.Logs[0].Text != "0" || task.Latest.Text != "499" {
+	if len(task.Logs) != 200 || task.Logs[0].Text != "300" || task.Latest.Text != "499" {
 		t.Fatal("deferred log broke retention/latest")
 	}
 }
@@ -115,8 +115,8 @@ func TestTaskPersistenceAndCatalogChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.doc.Tasks[0].SeatValid || s.doc.Tasks[0].Latest == nil || len(s.doc.Tasks[0].Selected) != 1 {
-		t.Fatal("restart lost selections or log")
+	if !s.doc.Tasks[0].SeatValid || s.doc.Tasks[0].Latest != nil || len(s.doc.Tasks[0].Selected) != 1 {
+		t.Fatal("restart lost selections or retained runtime log")
 	}
 	third, err := s.Create()
 	if err != nil || third.ID != 3 {
@@ -158,7 +158,7 @@ func TestTaskPersistenceAndCatalogChange(t *testing.T) {
 	}
 }
 
-func TestLogRetentionMigrationAndPersistence(t *testing.T) {
+func TestLogRetentionAndLegacyCleanup(t *testing.T) {
 	root := t.TempDir()
 	writeCatalog(t, root, fixture())
 	db, err := store.Open(filepath.Join(root, "data"))
@@ -166,8 +166,7 @@ func TestLogRetentionMigrationAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	legacy := document{NextID: 2, Tasks: []Task{{ID: 1, Latest: &Log{At: "2026-11-11T01:00:00Z", Text: "旧日志"}}}}
-	raw, _ := json.Marshal(legacy)
+	raw := []byte(`{"nextID":2,"tasks":[{"id":1,"latest":{"at":"2026-11-11T01:00:00Z","text":"旧日志"}}]}`)
 	if err = db.Put("tasks.v1", raw); err != nil {
 		t.Fatal(err)
 	}
@@ -175,8 +174,8 @@ func TestLogRetentionMigrationAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := service.Snapshot().Tasks[0]; len(got.Logs) != 1 || got.Logs[0].Text != "旧日志" {
-		t.Fatal("legacy log lost")
+	if got := service.Snapshot().Tasks[0]; len(got.Logs) != 0 || got.Latest != nil {
+		t.Fatal("legacy log was loaded")
 	}
 	for i := 0; i < 505; i++ {
 		if err = service.AppendLog(1, "info", fmt.Sprintf("事件 %d", i)); err != nil {
@@ -185,19 +184,19 @@ func TestLogRetentionMigrationAndPersistence(t *testing.T) {
 	}
 	snapshot := service.Snapshot()
 	got := snapshot.Tasks[0]
-	if len(got.Logs) != 500 || got.Logs[0].Text != "事件 5" || got.Latest.Text != "事件 504" {
+	if len(got.Logs) != 200 || got.Logs[0].Text != "事件 305" || got.Latest.Text != "事件 504" {
 		t.Fatal("retention or latest incorrect")
 	}
 	snapshot.Tasks[0].Logs[0].Text = "external mutation"
-	if service.Snapshot().Tasks[0].Logs[0].Text != "事件 5" {
+	if service.Snapshot().Tasks[0].Logs[0].Text != "事件 305" {
 		t.Fatal("snapshot aliases stored history")
 	}
 	service, err = New(root, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(service.Snapshot().Tasks[0].Logs) != 500 {
-		t.Fatal("history not persisted")
+	if len(service.Snapshot().Tasks[0].Logs) != 0 {
+		t.Fatal("runtime history persisted")
 	}
 	if err = service.Delete(1); err != nil {
 		t.Fatal(err)
@@ -207,7 +206,7 @@ func TestLogRetentionMigrationAndPersistence(t *testing.T) {
 		t.Fatal("deleted history retained", err)
 	}
 }
-func TestLogWriteFailureDoesNotChangeMemory(t *testing.T) {
+func TestLogDoesNotDependOnDatabase(t *testing.T) {
 	root := t.TempDir()
 	writeCatalog(t, root, fixture())
 	db, err := store.Open(filepath.Join(root, "data"))
@@ -223,11 +222,11 @@ func TestLogWriteFailureDoesNotChangeMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if service.AppendLog(task.ID, "error", "should not commit") == nil {
-		t.Fatal("expected write failure")
+	if err := service.AppendLog(task.ID, "error", "runtime event"); err != nil {
+		t.Fatal(err)
 	}
-	if len(service.Snapshot().Tasks[0].Logs) != 1 {
-		t.Fatal("failed commit modified memory")
+	if len(service.Snapshot().Tasks[0].Logs) != 2 {
+		t.Fatal("memory did not retain event")
 	}
 }
 

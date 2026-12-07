@@ -218,7 +218,7 @@ func TestWeChatResponseCodesAndTransientFailure(t *testing.T) {
 	}
 }
 
-func TestMaintenanceLogsEveryRoundForEachBoundTask(t *testing.T) {
+func TestMaintenanceLogsTransitionsForEachBoundTask(t *testing.T) {
 	state := "alive"
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -257,24 +257,24 @@ func TestMaintenanceLogsEveryRoundForEachBoundTask(t *testing.T) {
 		t.Fatalf("expected one shared-account request each round, got %d", calls)
 	}
 	for _, id := range []int64{1, 2} {
-		if len(logs[id]) != 2 || logs[id][1] != "YYB 账号保活检查成功：账号在线" {
-			t.Fatalf("missing repeated healthy logs: %v", logs)
+		if len(logs[id]) != 0 {
+			t.Fatalf("unexpected routine healthy logs: %v", logs)
 		}
 	}
 	state = "expired"
 	manager.checkAccounts(context.Background(), "yyb")
-	if levels[1][2] != "error" || manager.Bindings()[1].Status != "expired" {
+	if len(levels[1]) != 1 || levels[1][0] != "error" || manager.Bindings()[1].Status != "expired" {
 		t.Fatal("missing expired result")
 	}
 	state = "unknown"
 	manager.checkAccounts(context.Background(), "yyb")
-	if levels[1][3] != "warning" {
+	if len(levels[1]) != 2 || levels[1][1] != "warning" {
 		t.Fatal("unknown result should warn")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	manager.checkAccounts(ctx, "yyb")
-	if len(logs[1]) != 4 {
+	if len(logs[1]) != 2 {
 		t.Fatal("cancelled round emitted a completed heartbeat")
 	}
 }

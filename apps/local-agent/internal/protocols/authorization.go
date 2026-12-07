@@ -224,7 +224,12 @@ func (m *Manager) checkAccounts(ctx context.Context, k string) {
 				case "expired":
 					level, text = "error", label+"失败：账号已失效，请重新扫码"
 				}
-				m.taskLog(id, level, text)
+				if state != b.Status {
+					if state == "alive" {
+						text = "账号状态已恢复：在线"
+					}
+					m.taskLog(id, level, text)
+				}
 				b.Status = state
 				m.doc.Bindings[id] = b
 			}

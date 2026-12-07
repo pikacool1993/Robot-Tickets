@@ -16,10 +16,12 @@ type seasonRun struct {
 	Status          string                    `json:"status"`
 	Tier            *business.SeasonTierStock `json:"tier,omitempty"`
 	OrderID         string                    `json:"orderId,omitempty"`
+	Message         string                    `json:"message,omitempty"`
 	cancel          context.CancelFunc
 	request         context.Context
 	authorizationID string
 	infoLoaded      bool
+	retryStage      string
 	resumeAt        time.Time
 	orderTarget     time.Time
 	orderTargetSet  bool
@@ -93,6 +95,9 @@ func (s *Service) RefreshSeasonSale() error {
 		return errors.New("登录会话已变化")
 	}
 	if err != nil || response.UnixMillis <= 0 {
+		if s.log != nil && !s.saleSynced.IsZero() {
+			s.log.Warn("套票开售配置或时间校准同步失败")
+		}
 		s.saleSynced = time.Time{}
 		return errors.New("无法同步云端套票开售配置")
 	}
@@ -106,6 +111,9 @@ func (s *Service) RefreshSeasonSale() error {
 				s.saleRuns[id] = seasonRun{Status: "waiting"}
 			}
 		}
+	}
+	if s.log != nil && (previous.Name != response.Name || previous.Enabled != response.Enabled || !previous.SaleAt.Equal(response.SaleAt)) {
+		s.log.Info("套票开售配置已更新")
 	}
 	s.sale.SeasonSale = response.SeasonSale
 	s.saleSynced = end
@@ -226,6 +234,7 @@ func (s *Service) advanceSeasonMaintenanceLocked(id int64, run seasonRun, saleSt
 }
 
 func (s *Service) startSeasonStockLocked(id int64) {
+	_ = s.tasks.AppendLog(id, "info", "已到开售时间，开始读取套票信息及库存")
 	s.scheduleSeasonStockLocked(id, 0)
 }
 
@@ -248,7 +257,9 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 		previous.orderTarget = s.newSeasonOrderTargetLocked(time.Now())
 		previous.orderTargetSet = true
 	}
-	s.saleRuns[id] = seasonRun{Status: "checking_stock", cancel: cancel, request: ctx, infoLoaded: infoLoaded, resumeAt: previous.resumeAt, orderTarget: previous.orderTarget, orderTargetSet: previous.orderTargetSet}
+	previous.Status, previous.Tier = "checking_stock", nil
+	previous.cancel, previous.request = cancel, ctx
+	s.saleRuns[id] = previous
 	s.businessWG.Add(1)
 	go func() {
 		defer s.businessWG.Done()
@@ -276,6 +287,7 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 		request, done := context.WithTimeout(s.taskNetworkContext(ctx, id), 20*time.Second)
 		var stock []business.SeasonTierStock
 		var err error
+		stage := "套票公告"
 		if !infoLoaded {
 			_, err = s.businessClient.SeasonInfo(request, cfg, session)
 			if err == nil {
@@ -284,11 +296,13 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 					run := s.saleRuns[id]
 					run.infoLoaded = true
 					s.saleRuns[id] = run
+					s.clearSeasonRetryLocked(id, stage)
 				}
 				s.mu.Unlock()
 			}
 		}
 		if err == nil && request.Err() == nil {
+			stage = "套票库存"
 			stock, err = s.businessClient.SeasonStock(request, cfg, session)
 		}
 		requestErr := request.Err()
@@ -307,8 +321,14 @@ func (s *Service) scheduleSeasonStockLocked(id int64, delay time.Duration) {
 			s.saleRuns[id] = seasonRun{Status: "waiting"}
 			return
 		}
+		if s.pauseExpiredSeasonSessionLocked(id, err) {
+			return
+		}
 		if err == nil && requestErr == nil {
+			s.clearSeasonRetryLocked(id, stage)
 			s.deliverSeasonStockLocked(id, stock)
+		} else {
+			s.recordSeasonRetryLocked(id, stage, seasonFailureMessage(stage+"查询失败，继续查询", err))
 		}
 		if s.saleRuns[id].request == ctx {
 			delay := time.Duration(300+rand.IntN(501)) * time.Millisecond
@@ -362,9 +382,50 @@ func (s *Service) deliverSeasonStockLocked(source int64, stock []business.Season
 		if task.ID == source {
 			origin = "实时查询"
 		}
-		s.finishSeasonStockLocked(task.ID, seasonRun{Status: "sale_ready", Tier: tier, infoLoaded: true}, "套票档位匹配成功："+tier.Name+" · "+origin)
+		run.Status, run.Tier = "sale_ready", tier
+		s.finishSeasonStockLocked(task.ID, run, "套票档位匹配成功："+tier.Name+" · "+origin)
 		s.startSeasonOrderLocked(task, *tier, account)
 	}
+}
+
+const seasonSessionExpiredMessage = "业务会话已失效，请刷新授权后重新启动"
+
+func (s *Service) pauseExpiredSeasonSessionLocked(id int64, err error) bool {
+	if !business.IsSeasonSessionExpired(err) {
+		return false
+	}
+	s.finishSeasonStockLocked(id, seasonRun{Status: "session_expired", Message: seasonSessionExpiredMessage}, seasonSessionExpiredMessage)
+	return true
+}
+
+func seasonFailureMessage(message string, err error) string {
+	if business.IsTokenExpired(err) {
+		message += " · HTTP 401"
+	}
+	var apiErr *business.APIError
+	if errors.As(err, &apiErr) && strings.TrimSpace(apiErr.Message) != "" {
+		message += " · " + strings.TrimSpace(apiErr.Message)
+	}
+	return message
+}
+
+func (s *Service) recordSeasonRetryLocked(id int64, stage, message string) {
+	run := s.saleRuns[id]
+	if run.retryStage != stage || run.Message != message {
+		_ = s.tasks.AppendLog(id, "warning", message)
+	}
+	run.retryStage, run.Message = stage, message
+	s.saleRuns[id] = run
+}
+
+func (s *Service) clearSeasonRetryLocked(id int64, stage string) {
+	run := s.saleRuns[id]
+	if run.retryStage != stage {
+		return
+	}
+	run.retryStage, run.Message = "", ""
+	s.saleRuns[id] = run
+	_ = s.tasks.AppendLog(id, "info", stage+"请求已恢复")
 }
 
 func (s *Service) finishSeasonStockLocked(id int64, run seasonRun, message string) {
@@ -466,9 +527,13 @@ func (s *Service) StartSeasonTasks(id int64) (StartResult, error) {
 		} else if run.Status == "order_save_error" {
 			result.Skipped[t.ID] = "套票订单已创建"
 			continue
+		} else if run.Status == "session_expired" {
+			result.Skipped[t.ID] = seasonSessionExpiredMessage
+			continue
 		}
 		if reason := seasonStartIssue(t, view.Catalog, view.ConfigError, status); reason != "" {
 			result.Skipped[t.ID] = reason
+			_ = s.tasks.AppendLog(t.ID, "warning", "未启动："+reason)
 			continue
 		}
 		message := "套票任务已启动，等待云端开售时间"

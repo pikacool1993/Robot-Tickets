@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { api } from './api.ts'
 import DateTimeField from './DateTimeField.vue'
-const emit = defineEmits<{ close: []; unauthorized: [] }>()
+const emit = defineEmits<{ close: []; unauthorized: []; saved: [data: { name: string; enabled: boolean; sale_at: string }] }>()
 const dialog = ref<HTMLDialogElement>()
 const draft = ref({ name: '', sale_at: '', enabled: false })
 const busy = ref(false), loaded = ref(false), error = ref(''), saved = ref(false)
@@ -27,8 +27,9 @@ async function save() {
  try {
   const {name, enabled, sale_at} = draft.value
   if (!name.trim() || !sale_at) throw new Error('请填写套票名称和开售时间')
-  await api.saveSeasonSale({name: name.trim(), enabled, sale_at: new Date(sale_at + '+08:00').toISOString()})
+  const data = await api.saveSeasonSale({name: name.trim(), enabled, sale_at: new Date(sale_at + '+08:00').toISOString()})
   saved.value = true
+  emit('saved', data)
  } catch(e) { showError(e) } finally { busy.value = false }
 }
 </script>

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"robot/apps/local-agent-season/internal/netdebug"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ type SeasonOrderResult struct {
 	ID            string
 	RetryAfter    time.Duration
 	StockShortage bool
+	Message       string
 }
 
 type SeasonOrderAddress struct {
@@ -136,32 +138,49 @@ func (c *Client) CreateSeasonOrder(ctx context.Context, cfg Config, session Sess
 	req.Header.Set("User-Agent", cfg.Template.UserAgent)
 	req.Header.Set("Referer", cfg.Template.Referer)
 	req.Header.Set("Authorization", "Bearer "+session.Token)
+	started := time.Now()
 	response, err := c.http.Do(req)
 	if err != nil {
+		netdebug.Response(ctx, "N5", req.Method, req.URL.Path, 0, nil, started, err)
 		return SeasonOrderResult{}, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return SeasonOrderResult{}, &APIError{HTTP: response.StatusCode}
-	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 2<<20+1))
+	netdebug.Response(ctx, "N5", req.Method, req.URL.Path, response.StatusCode, raw, started, err)
+	httpError := response.StatusCode < 200 || response.StatusCode >= 300
 	if err != nil || len(raw) > 2<<20 {
+		if httpError {
+			return SeasonOrderResult{}, &APIError{HTTP: response.StatusCode}
+		}
 		return SeasonOrderResult{}, errors.New("套票订单响应读取失败")
 	}
 	var result struct {
 		Code     int             `json:"code"`
 		Data     json.RawMessage `json:"data"`
-		Message  string          `json:"msg"`
-		Interval int64           `json:"interval"`
+		Message  json.RawMessage `json:"msg"`
+		Interval json.RawMessage `json:"interval"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
+		if httpError {
+			return SeasonOrderResult{}, &APIError{HTTP: response.StatusCode}
+		}
 		return SeasonOrderResult{}, errors.New("套票订单响应格式错误")
 	}
-	out := SeasonOrderResult{StockShortage: strings.Contains(result.Message, "库存不足") || strings.Contains(result.Message, "41502")}
-	if result.Interval > 0 && result.Interval <= int64((1<<63-1)/time.Second) {
-		out.RetryAfter = time.Duration(result.Interval) * time.Second
+	var message string
+	_ = json.Unmarshal(result.Message, &message)
+	out := SeasonOrderResult{Message: strings.TrimSpace(message)}
+	var interval int64
+	if json.Unmarshal(result.Interval, &interval) == nil && interval > 0 && interval <= int64((1<<63-1)/time.Second) {
+		out.RetryAfter = time.Duration(interval) * time.Second
+	}
+	if httpError {
+		if result.Code == -1 {
+			return out, &APIError{HTTP: response.StatusCode, Code: result.Code}
+		}
+		return out, &APIError{HTTP: response.StatusCode}
 	}
 	if result.Code != 1 {
+		out.StockShortage = strings.Contains(out.Message, "库存不足") || strings.Contains(out.Message, "41502")
 		return out, &APIError{HTTP: response.StatusCode, Code: result.Code}
 	}
 	out.ID, err = scalarID(result.Data)

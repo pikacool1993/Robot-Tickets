@@ -115,12 +115,20 @@ type Session struct {
 	Token, UserID string
 	AuthCode      string `json:"-"`
 }
-type APIError struct{ HTTP, Code int }
+type APIError struct {
+	HTTP, Code int
+	Message    string
+}
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("业务请求失败（HTTP %d，业务码 %d）", e.HTTP, e.Code)
 }
 func IsTokenExpired(err error) bool { var e *APIError; return errors.As(err, &e) && e.HTTP == 401 }
+
+func IsSeasonSessionExpired(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && e.Code == -1
+}
 
 // Unknown business codes are ordinary failures until real failure samples establish their meaning.
 func IsCodeExpired(err error) bool {
@@ -189,13 +197,24 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 		if len(raw) > 2<<20 {
 			return errors.New("业务响应过大")
 		}
-		if res.StatusCode < 200 || res.StatusCode >= 300 {
-			return &APIError{HTTP: res.StatusCode}
-		}
 		var result struct {
-			Code int `json:"code"`
+			Code    int             `json:"code"`
+			Message json.RawMessage `json:"msg"`
 		}
-		if json.Unmarshal(raw, &result) != nil {
+		decodeErr := json.Unmarshal(raw, &result)
+		var message string
+		_ = json.Unmarshal(result.Message, &message)
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			if decodeErr == nil && result.Code == -1 {
+				return &APIError{HTTP: res.StatusCode, Code: result.Code, Message: message}
+			}
+			apiErr := &APIError{HTTP: res.StatusCode}
+			if decodeErr == nil {
+				apiErr.Message = message
+			}
+			return apiErr
+		}
+		if decodeErr != nil {
 			return errors.New("业务响应格式错误")
 		}
 		expected := 1
@@ -203,7 +222,7 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 			expected = 200
 		}
 		if result.Code != expected {
-			return &APIError{HTTP: res.StatusCode, Code: result.Code}
+			return &APIError{HTTP: res.StatusCode, Code: result.Code, Message: message}
 		}
 		if json.Unmarshal(raw, out) != nil {
 			return errors.New("业务响应字段无效")
