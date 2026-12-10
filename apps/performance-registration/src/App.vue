@@ -9,7 +9,7 @@ import {
   type Registration, type RegistrationDraft, type TicketState,
 } from './registration'
 
-type View = 'home' | 'scene' | 'detail' | 'form'
+type View = 'home' | 'scene' | 'detail' | 'form' | 'stats'
 interface Scene {
   reference: RegistrationDraft
   orders: Registration[]
@@ -72,6 +72,22 @@ const pendingOrderCount = computed(() =>
   rows.value.filter(row => row.kind === 'formal' && ticketState(row) !== '已出票').length)
 const pendingIntentCount = computed(() =>
   rows.value.filter(row => row.kind === 'intent' && !row.converted_at).length)
+const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
+const stats = computed(() => {
+  let orders = 0
+  let issued = 0
+  let turnover = 0
+  let profit = 0
+  for (const row of rows.value) {
+    if (row.kind !== 'formal') continue
+    orders++
+    if (ticketState(row) === '已出票') issued++
+    turnover += row.paid_cents - row.refund_cents
+    profit += orderProfit(row) - row.refund_cents
+  }
+  const issueRate = orders ? percent.format(issued / orders) : '—'
+  return { orders, issued, issueRate, turnover, profit }
+})
 const sceneChoices = computed(() => scenes.value.map(group => group.reference))
 const formTitle = computed(() => conversion.value ? '转正式登记' : original.value ? '编辑登记' :
   draft.value?.kind === 'intent' ? '新增意向客户' : '新增客户')
@@ -235,6 +251,13 @@ function showHome(tab: RegistrationDraft['kind'] = kind.value) {
   go('home')
 }
 
+function showStats() {
+  if (view.value === 'stats') return
+  scene.value = undefined
+  selected.value = undefined
+  go('stats')
+}
+
 function toDraft(entry: RegistrationDraft): RegistrationDraft {
   const { kind, show_name, city, show_time, sale_time, ticket_round, phone, wechat, note, attendees, paid_cents, refund_cents } = entry
   return { kind, show_name, city, show_time, sale_time, ticket_round, phone, wechat, note, attendees, paid_cents, refund_cents }
@@ -307,7 +330,7 @@ function wishes(entry: Registration) {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'with-workspace': access === 'ready', 'with-dock': access === 'ready' && (view === 'home' || view === 'scene') }">
+  <div class="app-shell" :class="{ 'with-workspace': access === 'ready', 'with-dock': access === 'ready' && (view === 'home' || view === 'scene' || view === 'stats') }">
     <header class="app-bar">
       <div class="brand"><img src="/icon.svg" width="28" height="28" alt=""><strong>演出登记</strong></div>
       <span v-if="isDemo" class="muted">本地演示</span>
@@ -316,19 +339,23 @@ function wishes(entry: Registration) {
     </header>
 
     <nav v-if="access === 'ready'" class="workspace-nav" aria-label="桌面主导航">
-      <button type="button" :aria-current="kind === 'formal' ? 'page' : undefined"
+      <button type="button" :aria-current="view !== 'stats' && kind === 'formal' ? 'page' : undefined"
         :disabled="busy || view === 'form'" @click="showHome('formal')">
         <span class="dock-icon calendar-icon" aria-hidden="true"></span>演出场次
         <span v-if="pendingOrderCount" class="nav-count" :title="`未全部出票 ${pendingOrderCount} 单`">
           <span class="sr-only">未全部出票 </span>{{ pendingOrderCount }}
         </span>
       </button>
-      <button type="button" :aria-current="kind === 'intent' ? 'page' : undefined"
+      <button type="button" :aria-current="view !== 'stats' && kind === 'intent' ? 'page' : undefined"
         :disabled="busy || view === 'form'" @click="showHome('intent')">
         <span class="dock-icon person-icon" aria-hidden="true"></span>意向客户
         <span v-if="pendingIntentCount" class="nav-count" :title="`待转正式登记 ${pendingIntentCount} 笔`">
           <span class="sr-only">待转正式登记 </span>{{ pendingIntentCount }}
         </span>
+      </button>
+      <button type="button" :aria-current="view === 'stats' ? 'page' : undefined"
+        :disabled="busy || view === 'form'" @click="showStats">
+        <span class="dock-icon stats-icon" aria-hidden="true"></span>统计
       </button>
     </nav>
 
@@ -424,6 +451,36 @@ function wishes(entry: Registration) {
         </template>
       </template>
 
+      <template v-else-if="view === 'stats'">
+        <div class="page-heading between">
+          <h1>演出统计</h1>
+          <button type="button" class="icon-button" aria-label="刷新统计" :disabled="busy" @click="refresh()">↻</button>
+        </div>
+        <p v-if="busy && !rows.length" class="muted" role="status">正在读取登记…</p>
+        <dl v-else-if="rows.length || !error" class="stats-grid">
+          <div class="panel stat-card">
+            <dt>订单数量</dt>
+            <dd>{{ stats.orders }} <small>单</small></dd>
+            <dd class="stat-note">全部正式订单</dd>
+          </div>
+          <div class="panel stat-card">
+            <dt>出单率</dt>
+            <dd>{{ stats.issueRate }}</dd>
+            <dd class="stat-note">全部出票 {{ stats.issued }} / {{ stats.orders }} 单</dd>
+          </div>
+          <div class="panel stat-card">
+            <dt>总流水</dt>
+            <dd>{{ money(stats.turnover) }}</dd>
+            <dd class="stat-note">实收减退款</dd>
+          </div>
+          <div class="panel stat-card">
+            <dt>总利润</dt>
+            <dd>{{ money(stats.profit) }}</dd>
+            <dd class="stat-note">总流水减订单成本</dd>
+          </div>
+        </dl>
+      </template>
+
       <template v-else-if="view === 'scene' && scene">
         <button type="button" class="text-button back" :disabled="busy" @click="showHome('formal')">‹ 场次列表</button>
         <div class="scene-heading between">
@@ -498,9 +555,9 @@ function wishes(entry: Registration) {
         </div>
       </section>
     </main>
-    <nav v-if="access === 'ready' && view === 'home'" class="app-dock" aria-label="主导航">
+    <nav v-if="access === 'ready' && (view === 'home' || view === 'stats')" class="app-dock" aria-label="主导航">
       <div class="dock-inner home-dock">
-        <button type="button" class="dock-tab" :aria-current="kind === 'formal' ? 'page' : undefined"
+        <button type="button" class="dock-tab" :aria-current="view === 'home' && kind === 'formal' ? 'page' : undefined"
           @click="showHome('formal')">
           <span class="dock-icon calendar-icon" aria-hidden="true">
             <span v-if="pendingOrderCount" class="nav-count">{{ pendingOrderCount }}</span>
@@ -508,16 +565,19 @@ function wishes(entry: Registration) {
           <span>演出场次</span>
           <span v-if="pendingOrderCount" class="sr-only">未全部出票 {{ pendingOrderCount }} 单</span>
         </button>
-        <button type="button" class="dock-add" :disabled="busy" @click="startForm(kind)">
+        <button type="button" class="dock-add" :disabled="busy" @click="startForm(view === 'stats' ? 'formal' : kind)">
           <span class="add-icon" aria-hidden="true">+</span><span>新增登记</span>
         </button>
-        <button type="button" class="dock-tab" :aria-current="kind === 'intent' ? 'page' : undefined"
+        <button type="button" class="dock-tab" :aria-current="view === 'home' && kind === 'intent' ? 'page' : undefined"
           @click="showHome('intent')">
           <span class="dock-icon person-icon" aria-hidden="true">
             <span v-if="pendingIntentCount" class="nav-count">{{ pendingIntentCount }}</span>
           </span>
           <span>意向客户</span>
           <span v-if="pendingIntentCount" class="sr-only">待转正式登记 {{ pendingIntentCount }} 笔</span>
+        </button>
+        <button type="button" class="dock-tab" :aria-current="view === 'stats' ? 'page' : undefined" @click="showStats">
+          <span class="dock-icon stats-icon" aria-hidden="true"></span><span>统计</span>
         </button>
       </div>
     </nav>
