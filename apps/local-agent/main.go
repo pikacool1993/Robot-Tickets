@@ -62,6 +62,9 @@ func (a *App) Login(form agent.Form) error {
 func (a *App) Logout() error                   { return a.service.Logout() }
 func (a *App) GetTasks() (tasks.View, error)   { return a.service.TaskView() }
 func (a *App) CreateTask() (tasks.Task, error) { return a.service.CreateTask() }
+func (a *App) SaveDirectOrder(id int64, enabled bool) (int, error) {
+	return a.service.SaveDirectOrder(id, enabled)
+}
 func (a *App) SaveTaskSeats(id int64, mode string, selected []string) error {
 	return a.service.SaveTaskSeats(id, mode, selected)
 }

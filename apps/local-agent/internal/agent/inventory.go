@@ -51,12 +51,13 @@ type inventoryRun struct {
 	realtime          bool
 }
 type ExecutionView struct {
-	Status  string          `json:"status"`
-	Message string          `json:"message"`
-	Target  time.Time       `json:"target"`
-	Plan    *inventory.Plan `json:"plan,omitempty"`
-	Order   *OrderDisplay   `json:"order,omitempty"`
-	RetryAt time.Time       `json:"retryAt"`
+	DirectOrder bool            `json:"directOrder,omitempty"`
+	Status      string          `json:"status"`
+	Message     string          `json:"message"`
+	Target      time.Time       `json:"target"`
+	Plan        *inventory.Plan `json:"plan,omitempty"`
+	Order       *OrderDisplay   `json:"order,omitempty"`
+	RetryAt     time.Time       `json:"retryAt"`
 }
 type InventoryView struct {
 	AutoRefresh AutoRefreshSettings       `json:"autoRefresh"`
@@ -141,7 +142,7 @@ func (s *Service) InventoryView() (InventoryView, error) {
 	s.reconcileMatchRunsLocked(out.Match)
 	for id, r := range s.inventory.runs {
 		// A detached DTO prevents callers from observing mutable run state.
-		v := ExecutionView{Status: r.status, Message: r.message, Target: r.target}
+		v := ExecutionView{Status: r.status, Message: r.message, Target: r.target, DirectOrder: r.task.DirectOrder}
 		v.RetryAt = r.retryAt
 		if r.order != nil {
 			copy := OrderDisplay{OrderIP: r.order.OrderIP, ID: r.order.ID, TaskID: r.order.TaskID, Match: r.order.Match, ViewerIDs: append([]string{}, r.order.ViewerIDs...), Viewers: append([]OrderViewer{}, r.order.Viewers...), Plan: r.order.Plan, CreatedAt: r.order.CreatedAt}
@@ -371,6 +372,9 @@ func (s *Service) startInventoryModeLocked(id int64, realtime, maintenance bool)
 	if task == nil {
 		return errors.New("任务不存在")
 	}
+	if old := s.inventory.runs[id]; maintenance && old != nil {
+		task.DirectOrder = old.task.DirectOrder
+	}
 	if view.ConfigError != "" || !task.SeatValid || len(task.Selected) == 0 {
 		return errors.New("请先配置有效座位要求")
 	}
@@ -402,7 +406,7 @@ func (s *Service) startInventoryModeLocked(id int64, realtime, maintenance bool)
 	}
 	matcher := inventory.NewMatcher(view.Catalog, *task)
 	var defaults []inventory.Region
-	if early {
+	if early || task.DirectOrder {
 		raw, err := readDefaultStock(filepath.Join(s.root, "config", "bill-regions.json"))
 		if err != nil {
 			return errors.New("默认库存文件无法读取，请检查 config/bill-regions.json")
@@ -411,7 +415,12 @@ func (s *Service) startInventoryModeLocked(id int64, realtime, maintenance bool)
 		if err != nil {
 			return fmt.Errorf("默认库存无效：%w", err)
 		}
-		if _, ok := matcher.Match(defaults, len(task.PeopleSelected), task.AllowCross, func(int64) int64 { return 0 }); !ok {
+		if task.DirectOrder {
+			defaults = matcher.DirectRegions(defaults)
+			if len(defaults) == 0 {
+				return errors.New("本地预设中没有符合任务座位要求的票区")
+			}
+		} else if _, ok := matcher.Match(defaults, len(task.PeopleSelected), task.AllowCross, func(int64) int64 { return 0 }); !ok {
 			return errors.New("默认库存无法满足本任务人数或座位要求，不能启动")
 		}
 	}
@@ -431,6 +440,10 @@ func (s *Service) startInventoryModeLocked(id int64, realtime, maintenance bool)
 	r.matcher = matcher
 	s.inventory.runs[id] = r
 	s.startOrderKeysLocked(id, b)
+	if task.DirectOrder {
+		s.startDirectOrderLocked(id, r, now, monotonicStart)
+		return nil
+	}
 	queryDeadline := monotonicStart.Add(query.Sub(now))
 	targetDeadline := monotonicStart.Add(target.Sub(now))
 	// Durations are captured under the calibration snapshot and timers use monotonic time.
@@ -604,6 +617,9 @@ func (s *Service) stageInventoryOrderLocked(id int64, r *inventoryRun) {
 func (s *Service) deliverInventoryLocked(source int64, regions []inventory.Region, at time.Time) {
 	// All receivers match the same immutable snapshot with their own conditions.
 	for id, r := range s.inventory.runs {
+		if r.task.DirectOrder {
+			continue
+		}
 		if origin := s.inventory.runs[source]; origin != nil && origin.simulated != r.simulated {
 			continue
 		}

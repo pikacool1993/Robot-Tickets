@@ -121,6 +121,10 @@ func (p *PreparedPeople) FromPlan(plan inventory.Plan) (Body, error) {
 	if p == nil || len(p.users) == 0 || !positiveID(plan.MatchID) || len(plan.Parts) == 0 {
 		return Body{}, errors.New("订单比赛、人数或票区方案无效")
 	}
+	direct := plan.Source == inventory.DirectOrderSource
+	if direct && len(plan.Parts) != 1 {
+		return Body{}, errors.New("直接下单必须使用单一票区")
+	}
 	b := Body{Agree: true, MatchID: plan.MatchID, Users: p.People()}
 	sum := 0
 	seen := map[string]bool{}
@@ -128,7 +132,7 @@ func (p *PreparedPeople) FromPlan(plan inventory.Plan) (Body, error) {
 		r := part.Region
 		key := fmt.Sprintf("%d/%d", r.Group, r.Estate)
 		price, e := strconv.ParseFloat(r.Price, 64)
-		if part.Quantity <= 0 || part.Quantity > len(b.Users)-sum || r.Group <= 0 || r.Estate <= 0 || r.Name == "" || e != nil || price < 0 || price > 1000000 || !(price >= 0) || r.Count < int64(part.Quantity) || seen[key] {
+		if part.Quantity <= 0 || part.Quantity > len(b.Users)-sum || r.Group <= 0 || r.Estate <= 0 || r.Name == "" || e != nil || price < 0 || price > 1000000 || !(price >= 0) || (!direct && r.Count < int64(part.Quantity)) || seen[key] {
 			return Body{}, errors.New("订单票区分配无效或人数不完整")
 		}
 		seen[key] = true

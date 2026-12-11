@@ -60,6 +60,24 @@ const executionBusy = ref<number[]>([])
 type BulkAction = 'start' | 'simulate' | 'stop' | 'refresh'
 const bulkAction = ref<BulkAction | null>(null), bulkDone = ref(0), bulkTotal = ref(0)
 const bulkReport = ref(''), bulkErrors = ref<string[]>([])
+const modeDialog = ref<HTMLDialogElement | null>(null)
+const modeSaving = ref(false), modeError = ref('')
+const modeLabel = (direct?: boolean) => direct ? '直接下单' : '实时扫区'
+async function saveDirectOrder(id: number, direct: boolean) {
+ if (modeSaving.value) return
+ modeSaving.value = true
+ modeError.value = ''
+ try {
+  const count = await backend().SaveDirectOrder(id, direct)
+  if (id === 0) {
+   bulkErrors.value = []
+   bulkReport.value = `已将 ${count} 个任务设为${modeLabel(direct)}`
+   modeDialog.value?.close()
+  }
+  updateView(await backend().GetTasks())
+ } catch (e) { modeError.value = failure(e) }
+ finally { modeSaving.value = false }
+}
 const bulkLabels: Record<BulkAction, string> = { simulate: '批量模拟验收', start: '全部启动', stop: '全部停止', refresh: '全部刷新' }
 const bulkBlocked = computed(() => !!bulkAction.value || loading.value || creating.value || saving.value || protocolBusy.value || executionBusy.value.length > 0 || refreshingTasks.value.length > 0)
 function bulkTargets(action: BulkAction) {
@@ -99,7 +117,7 @@ async function runBulk(action: BulkAction) {
   bulkReport.value = `${bulkLabels[action]}完成：${action === 'refresh' ? '已提交刷新' : '成功'} ${succeeded} 个${targets.length - succeeded ? `，失败 ${targets.length - succeeded} 个` : ''}${skipped ? `，跳过 ${skipped} 个不符合条件的任务` : ''}`
  } finally { bulkAction.value = null }
 }
-const executionLabels: Record<string,string> = {waiting:'等待开售',monitoring:'库存监控中',ready:'待下单',pending_order:'等待下单参数',submitting:'正在创建订单',stopping:'正在停止，等待下单结果',maintenance:'维护中',maintenance_failed:'维护失败',order_cooldown:'等待恢复查询',order_created:'创建成功／待支付',order_review:'下单待核实',order_verifying:'订单核实中',order_blocked:'购票已暂停',stopped:'已停止',paused:'异常暂停'}
+const executionLabels: Record<string,string> = {waiting:'等待开售',monitoring:'库存监控中',ready:'待下单',pending_order:'等待下单参数',submitting:'正在创建订单',stopping:'正在停止，等待下单结果',maintenance:'维护中',maintenance_failed:'维护失败',order_cooldown:'冷却中',order_created:'创建成功／待支付',order_review:'下单待核实',order_verifying:'订单核实中',order_blocked:'购票已暂停',stopped:'已停止',paused:'异常暂停'}
 function running(id: number) { return ['waiting','monitoring','ready','pending_order','submitting','stopping','maintenance','maintenance_failed','order_cooldown','order_review','order_verifying','order_blocked'].includes(inventoryView.value?.runs[id]?.status || '') }
 async function toggleExecution(task: Task) {
  if(bulkAction.value || executionBusy.value.includes(task.id)) return
@@ -265,8 +283,16 @@ const groups = computed(() => ['首层', '顶层', 'VIP'].map(name => ({
     .sort((a, b) => areaNameCollator.compare(a.code, b.code)),
 })))
 const selectedLabel = (t: Task) => t.selected.join('、') || '未配置'
+const seatModeLabel = (task: Task) => modeLabel(running(task.id) ? inventoryView.value?.runs[task.id]?.directOrder : task.directOrder)
+function seatSummaryHint(task: Task) {
+ const seat = (task.mode === 'tier' ? '指定票类' : '固定区域') + '：' + selectedLabel(task)
+ const current = seatModeLabel(task)
+ const next = modeLabel(task.directOrder)
+ const mode = current === next ? current : `本轮${current}，下次启动${next}`
+ return `${seat} · ${mode}`
+}
 function taskStatus(task: Task) {
- const run=inventoryView.value?.runs[task.id]; if(run && run.status!=="stopped") return {label:executionLabels[run.status] || run.status,tone:['paused','order_review','order_cooldown','order_verifying','order_blocked'].includes(run.status)?"warning":run.status==='order_created'?"ready":"pending",detail:run.message + (run.retryAt && !run.retryAt.startsWith("0001-") ? " · 恢复查询 " + new Date(run.retryAt).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) : "") + (run.target && !run.target.startsWith("0001-") ? " · 首次提交 " + new Date(run.target).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) : "") + (run.plan ? " · " + run.plan.parts.map(p=>`${p.region.name}区 ${p.quantity}张`).join(" + ") : "")}
+ const run=inventoryView.value?.runs[task.id]; if(run && run.status!=="stopped") return {label:executionLabels[run.status] || run.status,tone:['paused','order_review','order_cooldown','order_verifying','order_blocked'].includes(run.status)?"warning":run.status==='order_created'?"ready":"pending",detail:run.message + (run.retryAt && !run.retryAt.startsWith("0001-") ? " · 下次尝试 " + new Date(run.retryAt).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) : "") + (run.target && !run.target.startsWith("0001-") ? " · 首次提交 " + new Date(run.target).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) : "") + (run.plan ? " · " + run.plan.parts.map(p=>`${p.region.name}区 ${p.quantity}张`).join(" + ") : "")}
  if (task.protocolStatus === 'expired') return { label: '需重新授权', tone: 'warning', detail: task.businessStatus === 'blocked' ? (task.businessMessage || '授权已失效，请重新扫码') : '授权已失效，请重新扫码' }
  if (!task.protocolStatus) return { label: '待授权', tone: 'neutral', detail: '扫码绑定微信账号' }
  if (task.paused) return { label: '维护已暂停', tone: 'neutral', detail: '点击刷新可恢复业务维护' }
@@ -360,6 +386,7 @@ async function createTask() {
   try { const task = await backend().CreateTask(); if (alive) view.value.tasks.push(task) } catch (e) { error.value = failure(e) } finally { creating.value = false }
 }
 async function open(t: Task, kind: NonNullable<typeof modal.value>) {
+ modeError.value = ''
 
   if (running(t.id) && ['seat','people','delete'].includes(kind)) { error.value='请先停止任务，再修改执行配置'; return }
   if (kind === 'auth' && t.protocolStatus === 'alive') kind = 'reauth'
@@ -479,6 +506,7 @@ async function deleteTask() {
               <button :disabled="bulkBlocked || !bulkTargets('start').length" title="启动全部已就绪且未运行的任务，不受搜索过滤影响" @click="runBulk('start')">全部启动</button>
               <button :disabled="bulkBlocked || !bulkTargets('stop').length" title="停止全部尚未停止的任务，不受搜索过滤影响" @click="runBulk('stop')">全部停止</button>
               <button :disabled="bulkBlocked || !bulkTargets('refresh').length" title="刷新全部可维护的在线任务，原运行任务完成后自动恢复" @click="runBulk('refresh')">全部刷新</button>
+              <button type="button" :disabled="bulkBlocked || modeSaving || !view.tasks.length" aria-haspopup="dialog" @click="modeError = ''; modeDialog?.showModal()">批量切换模式</button>
               <button :disabled="ipBusy" title="全部任务随机切换 IP" aria-label="全部任务随机切换 IP" @click="randomizeIP(0)">切换IP</button>
               <button v-if="inventoryView?.debugMode && inventoryView.simulation.enabled" :disabled="bulkBlocked || !bulkTargets('simulate').length" title="按比赛开售时间批量启动已就绪任务的模拟验收" @click="runBulk('simulate')">模拟验收</button>
               <button :disabled="settingsDisabled || !!bulkAction" aria-haspopup="dialog" @click="openSettings()">设置</button>
@@ -506,7 +534,15 @@ async function deleteTask() {
               <span class="tw-account-connection"><span class="tw-account-state" :class="{ online: task.protocolStatus === 'alive' }">{{ task.protocolStatus === 'alive' ? '微信在线' : task.protocolStatus === 'expired' ? '授权失效' : task.protocolStatus ? '微信待检查' : '未绑定微信' }}</span><span class="tw-account-protocol">{{ state.authProtocol === 'yyb' ? 'YYB' : '微信协议' }}</span></span>
             </div>
           </div>
-          <button :disabled="!!bulkAction || running(task.id)" class="tw-summary tw-seats" aria-haspopup="dialog" @mouseenter="tooltip($event, `${task.mode === 'tier' ? '指定票类' : '固定区域'}：${selectedLabel(task)}`)" @mouseleave="tip = null" @focus="tooltip($event, selectedLabel(task))" @blur="tip = null" @click="open(task, 'seat')"><span class="tw-field">{{ task.mode === 'tier' ? '指定票类' : '固定区域' }} ↗</span><span class="tw-value">{{ selectedLabel(task) }}</span></button>
+          <div class="tw-seats" @mouseenter="tooltip($event, seatSummaryHint(task))" @mouseleave="tip = null">
+            <button :disabled="!!bulkAction || running(task.id)" class="tw-summary" aria-haspopup="dialog" @focus="tooltip($event, seatSummaryHint(task))" @blur="tip = null" @click="open(task, 'seat')">
+              <span class="tw-seat-heading">
+                <span class="tw-field">{{ task.mode === 'tier' ? '指定票类' : '固定区域' }} ↗</span>
+                <span class="tw-order-mode">{{ seatModeLabel(task) }}</span>
+              </span>
+              <span class="tw-value">{{ selectedLabel(task) }}</span>
+            </button>
+          </div>
           <button :disabled="!!bulkAction || running(task.id)" class="tw-summary tw-people" aria-haspopup="dialog" @click="open(task, 'people')"><span class="tw-field">已选观演人 {{ task.peopleSelected?.length || 0 }}人 ↗</span><span v-if="!task.spectatorNames?.length && !task.importNames?.length && task.businessStatus === 'ready' && task.peopleUsable" class="tw-value tw-people-ready" :title="`业务已登录，已获取${task.people?.length || 0}位观演人`"><svg class="tw-business-ready-icon" viewBox="0 0 16 16" fill="none" role="img" aria-label="业务已登录"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="m5 8 2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>已获取{{ task.people?.length || 0 }}位观演人</span></span><span v-else class="tw-value" :title="task.spectatorNames?.join('、') || task.importNames?.join(' ') || task.businessMessage">{{ task.spectatorNames?.join('、') || task.importNames?.join(' ') || task.businessMessage || '选择观演人' }}</span></button>
           <button class="tw-summary tw-note-summary" aria-haspopup="dialog" :title="task.note || '添加备注或特殊说明'" @click="open(task, 'note')"><span class="tw-field">备注</span><span class="tw-value">{{ task.note || '添加备注或特殊说明' }}</span></button>
           <button class="tw-log" :class="{ 'tw-log-error': task.latest?.level === 'error' || task.latest?.level === 'warning' }" type="button" aria-haspopup="dialog" :aria-label="`查看任务 ${task.id} 的操作日志`" :title="task.latest?.text || '查看操作日志'" @click="open(task, 'logs')"><template v-if="task.latest"><time :datetime="task.latest.at">{{ clock(task.latest.at) }}</time><span>{{ task.latest.text }}</span></template><span v-else>暂无操作日志</span></button>
@@ -580,12 +616,20 @@ async function deleteTask() {
           <div v-if="saveError && modal !== 'auth'" class="tw-alert" role="alert">{{ saveError }}<div v-if="modal === 'seat'" class="tw-error-actions"><button @click="saveSeats">重试保存</button><button @click="close(true)">放弃未保存更改</button></div></div>
           <template v-if="modal === 'seat'">
             <div v-if="view.configError" class="tw-alert">{{ view.configError }}</div>
-            <div class="tw-switch" role="group" aria-label="座位选择模式"><button :aria-pressed="draft.mode === 'tier'" :disabled="!!view.configError || crossSaving" @click="setMode('tier')">指定票类</button><button :aria-pressed="draft.mode === 'area'" :disabled="!!view.configError || crossSaving" @click="setMode('area')">固定区域</button></div>
             <div class="tw-cross-setting">
+              <div><strong>下单模式</strong><small>直接下单从本地预设随机抽取一个票区，所有观演人同区。</small></div>
+              <div class="tw-switch" role="group" aria-label="下单模式">
+                <button type="button" :aria-pressed="!active.directOrder" :disabled="modeSaving" @click="saveDirectOrder(active.id, false)">实时扫区</button>
+                <button type="button" :aria-pressed="!!active.directOrder" :disabled="modeSaving" @click="saveDirectOrder(active.id, true)">直接下单</button>
+              </div>
+            </div>
+            <p v-if="modeError" class="tw-alert" role="alert">{{ modeError }}</p>
+            <div class="tw-switch" role="group" aria-label="座位选择模式"><button :aria-pressed="draft.mode === 'tier'" :disabled="!!view.configError || crossSaving" @click="setMode('tier')">指定票类</button><button :aria-pressed="draft.mode === 'area'" :disabled="!!view.configError || crossSaving" @click="setMode('area')">固定区域</button></div>
+            <div v-if="!active.directOrder" class="tw-cross-setting">
               <div><strong>跨区凑单</strong><small>在已选范围内组合多个区域。</small></div>
               <button type="button" role="switch" aria-label="允许跨区域" :aria-checked="!!active.allowCross" class="tw-cross-toggle" :class="{ enabled: active.allowCross }" :disabled="crossSaving || saving || running(active.id)" @click="setCross(active, !active.allowCross)"><span aria-hidden="true"></span></button>
             </div>
-            <div class="tw-cross-setting">
+            <div v-if="!active.directOrder" class="tw-cross-setting">
               <div class="tw-relax-copy"><strong>按价格放宽区域</strong><small>触发后按所选区域的价格范围匹配。</small></div>
               <label class="tw-relax-time"><span>开票后</span><input type="number" min="0" max="86400" step="1" aria-label="开票后触发秒数" :disabled="relaxSaving" :value="active.relaxAfterSec || 0" @change="setSeatRelaxation(active, !!active.relaxSeats, Number(($event.target as HTMLInputElement).value))" /><span>秒触发</span></label>
               <button type="button" role="switch" aria-label="库存不足时放宽座位区域" :aria-checked="!!active.relaxSeats" class="tw-cross-toggle" :class="{ enabled: active.relaxSeats }" :disabled="relaxSaving" @click="setSeatRelaxation(active, !active.relaxSeats)"><span aria-hidden="true"></span></button>
@@ -631,6 +675,14 @@ async function deleteTask() {
        </template>
       </div>
       <div class="tw-dialog-footer tw-order-dialog-footer"><div v-if="selectedOrder"><button v-if="selectedOrder.details?.status===5" :disabled="ordersBusy" class="tw-danger" @click="afterSale('cancel')">取消未支付订单</button><button v-if="selectedOrder.details?.status===6 && selectedOrder.details?.pay_type==='微信支付' && selectedOrder.details?.refundEnabled" :disabled="ordersBusy" class="tw-danger" @click="afterSale('refund')">整单退款</button><button @click="ordersDialog?.close();selectedOrder=null">关闭详情</button></div></div>
+    </dialog>
+    <dialog ref="modeDialog" class="tw-dialog" aria-labelledby="tw-mode-title" @cancel.prevent="!modeSaving && modeDialog?.close()">
+      <div class="tw-dialog-head"><h2 id="tw-mode-title">批量切换模式</h2><button type="button" class="tw-close" aria-label="关闭" :disabled="modeSaving" @click="modeDialog?.close()">×</button></div>
+      <div class="tw-dialog-content"><p>设置全部任务的启动模式，包括搜索隐藏的任务。正在运行的任务在下次启动时应用。</p><p v-if="modeError" class="tw-note" role="alert">{{ modeError }}</p></div>
+      <div class="tw-dialog-footer tw-order-dialog-footer">
+        <button type="button" :disabled="modeSaving" @click="saveDirectOrder(0, false)">全部设为实时扫区</button>
+        <button type="button" :disabled="modeSaving" @click="saveDirectOrder(0, true)">全部设为直接下单</button>
+      </div>
     </dialog>
   </main>
 </template>
@@ -680,6 +732,10 @@ async function deleteTask() {
 .tw-account{grid-column:2;grid-row:1;gap:2px;padding-left:42px;overflow:hidden;max-height:none;align-self:center}
 .tw-account-title{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0}
 .tw-account-title strong{min-width:0;font-size:14px}
+.tw-seat-heading{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin-bottom:4px}
+.tw-seat-heading .tw-field{min-width:0;margin:0}
+.tw-order-mode{flex:none;color:var(--muted);font-size:11px;white-space:nowrap}
+.tw-seats .tw-summary:disabled{pointer-events:none}
 .tw-account-blocked{flex:none;border-radius:4px;padding:0 5px;background:#b62532;color:#fff;font-size:11px;font-weight:700;line-height:17px;white-space:nowrap}
 .tw-account-avatar{position:absolute;left:0;top:3px;width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--line);border-radius:9px;background:var(--soft);font-size:13px;color:var(--muted);overflow:hidden}
 .tw-account-avatar img{position:absolute;width:100%;height:100%;object-fit:cover}

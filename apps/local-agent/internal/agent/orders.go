@@ -304,6 +304,12 @@ func (s *Service) submitInventoryOrder(ctx context.Context, id int64, r *invento
 		return true
 	}
 	if sendErr != nil {
+		if r.task.DirectOrder {
+			r.status, r.message = "order_verifying", "直接下单结果不明，请核实订单"
+			r.retryAt = time.Time{}
+			_ = s.tasks.AppendLog(id, "warning", r.message)
+			return true
+		}
 		var timeout interface{ Timeout() bool }
 		if errors.As(sendErr, &timeout) && timeout.Timeout() {
 			s.clearSubmissionLocked(id)
@@ -712,7 +718,11 @@ func (s *Service) orderCooldownReasonLocked(id int64, r *inventoryRun, delay tim
 	r.early = false
 	r.status = "order_cooldown"
 	r.retryAt = s.calibratedNowLocked().Add(delay)
-	r.message = fmt.Sprintf("%s，等待 %g 秒后恢复库存查询", reason, delay.Seconds())
+	next := "恢复库存查询"
+	if r.task.DirectOrder {
+		next = "重新抽区直接下单"
+	}
+	r.message = fmt.Sprintf("%s，等待 %g 秒后%s", reason, delay.Seconds(), next)
 	_ = s.tasks.AppendRetryLog(id, r.message)
 	s.inventory.wg.Add(1)
 	go func() {
@@ -727,6 +737,12 @@ func (s *Service) orderCooldownReasonLocked(id int64, r *inventoryRun, delay tim
 		}
 		r.queryError = ""
 		r.retryAt = time.Time{}
+		if r.task.DirectOrder {
+			r.status = "waiting"
+			s.stageDirectOrderLocked(id, r)
+			s.mu.Unlock()
+			return
+		}
 		r.status, r.message = "monitoring", "等待结束，恢复库存查询"
 		qctx, cancel := context.WithCancel(r.ctx)
 		r.queryCancel = cancel

@@ -198,8 +198,9 @@ func (s *Service) StartSimulation(id int64) error {
 	}
 	now, start := s.calibratedNowLocked(), time.Now()
 	query, target, early := inventory.Schedule(now, match.SaleAt, s.inventory.settings)
+	matcher := inventory.NewMatcher(catalog, task)
 	var defaults []inventory.Region
-	if early {
+	if early || task.DirectOrder {
 		raw, readErr := readDefaultStock(s.root + "/config/bill-regions.json")
 		if readErr == nil {
 			defaults, readErr = inventory.Parse(raw)
@@ -208,11 +209,18 @@ func (s *Service) StartSimulation(id int64) error {
 			s.mu.Unlock()
 			return fmt.Errorf("模拟默认库存读取失败：%w", readErr)
 		}
+		if task.DirectOrder {
+			defaults = matcher.DirectRegions(defaults)
+			if len(defaults) == 0 {
+				s.mu.Unlock()
+				return errors.New("本地预设中没有符合任务座位要求的票区")
+			}
+		}
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	qctx, qcancel := context.WithCancel(ctx)
 	r := &inventoryRun{simulated: true, ctx: ctx, cancel: cancel, queryCancel: qcancel, business: b, status: "waiting", message: "模拟验收：等待开售后第1秒查询", task: task, catalog: catalog, match: match, people: data.People, realtime: !early, early: early, queryAt: query, target: target, defaults: defaults}
-	r.matcher = inventory.NewMatcher(catalog, task)
+	r.matcher = matcher
 	if err := r.prepareOrderPeople(); err != nil {
 		cancel()
 		s.mu.Unlock()
@@ -223,6 +231,11 @@ func (s *Service) StartSimulation(id int64) error {
 	}
 	s.inventory.runs[id] = r
 	_ = s.tasks.AppendLog(id, "info", "模拟验收已启动：仅使用本地响应，不访问官方接口")
+	if task.DirectOrder {
+		s.startDirectOrderLocked(id, r, now, start)
+		s.mu.Unlock()
+		return nil
+	}
 	s.inventory.wg.Add(1)
 	queryDeadline, targetDeadline := start.Add(query.Sub(now)), start.Add(target.Sub(now))
 	if early {

@@ -49,6 +49,7 @@ type Task struct {
 	ImportCount     int          `json:"importCount,omitempty"`
 	ImportIssue     string       `json:"importIssue,omitempty"`
 	AllowCross      bool         `json:"allowCross"`
+	DirectOrder     bool         `json:"directOrder,omitempty"`
 	RelaxSeats      bool         `json:"relaxSeats,omitempty"`
 	RelaxAfterSec   int64        `json:"relaxAfterSec,omitempty"`
 	BusinessStatus  string       `json:"businessStatus"`
@@ -524,6 +525,41 @@ func (s *Service) SaveNote(id int64, note string) error {
 	}
 	return errors.New("任务不存在")
 }
+
+// SaveDirectOrder updates one task or, for id zero, every task in one save.
+func (s *Service) SaveDirectOrder(id int64, enabled bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.clone()
+	var matched, changed int
+	label := "实时扫区"
+	if enabled {
+		label = "直接下单"
+	}
+	for i := range next.Tasks {
+		task := &next.Tasks[i]
+		if id != 0 && task.ID != id {
+			continue
+		}
+		matched++
+		if task.DirectOrder != enabled {
+			task.DirectOrder = enabled
+			changed++
+			addLog(task, "info", "下次启动模式设为"+label)
+		}
+	}
+	if id != 0 && matched == 0 {
+		return 0, errors.New("任务不存在")
+	}
+	if changed == 0 {
+		return matched, nil
+	}
+	if err := s.commit(next); err != nil {
+		return 0, err
+	}
+	return matched, nil
+}
+
 func (s *Service) SaveCross(id int64, value bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

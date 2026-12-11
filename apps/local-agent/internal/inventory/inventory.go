@@ -89,6 +89,20 @@ type Plan struct {
 	MatchID    string       `json:"matchID"`
 }
 
+const DirectOrderSource = "direct"
+
+// DirectRegions resolves the configured ticket areas against local presets.
+func (m *Matcher) DirectRegions(regions []Region) []Region {
+	var candidates []Region
+	for _, region := range regions {
+		if tier, ok := m.allowed[strings.ToLower(region.Name)]; ok && region.Estate > 0 {
+			region.Tier = tier
+			candidates = append(candidates, region)
+		}
+	}
+	return candidates
+}
+
 func Parse(raw []byte) ([]Region, error) {
 	response, err := ParseResponse(raw)
 	if err != nil {

@@ -99,6 +99,15 @@ func (s *Service) CreateTask() (tasks.Task, error) {
 	}
 	return s.tasks.Create()
 }
+func (s *Service) SaveDirectOrder(id int64, enabled bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireTaskSession(); err != nil {
+		return 0, err
+	}
+	return s.tasks.SaveDirectOrder(id, enabled)
+}
+
 func (s *Service) SaveTaskSeats(id int64, mode string, selected []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
