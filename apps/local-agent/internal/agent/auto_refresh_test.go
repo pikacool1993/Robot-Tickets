@@ -29,11 +29,19 @@ func (p *refreshProtocolStub) UserEncryptionKey(context.Context, int64, protocol
 
 type refreshAPIStub struct {
 	*stockStub
-	call func(context.Context, business.Session, func(context.Context) (string, error), func(business.Session)) (business.Session, []business.Person, error)
+	call             func(context.Context, business.Session, func(context.Context) (string, error), func(business.Session)) (business.Session, []business.Person, error)
+	checkRestriction func(context.Context) (business.AccountRestriction, error)
 }
 
 func (a *refreshAPIStub) RefreshWithLogin(ctx context.Context, _ business.Config, _ string, session business.Session, get func(context.Context) (string, error), _ func(string, string), login func(business.Session)) (business.Session, []business.Person, error) {
 	return a.call(ctx, session, get, login)
+}
+
+func (a *refreshAPIStub) CheckAccountRestriction(ctx context.Context, _ business.Config, _ business.Session, _ func(context.Context) (userkey.Material, error)) (business.AccountRestriction, error) {
+	if a.checkRestriction != nil {
+		return a.checkRestriction(ctx)
+	}
+	return business.RestrictionClear, nil
 }
 
 func autoRefreshFixture(t *testing.T, n int) (*Service, []*inventoryRun, *refreshProtocolStub) {

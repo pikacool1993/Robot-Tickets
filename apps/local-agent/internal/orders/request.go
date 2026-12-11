@@ -2,10 +2,7 @@
 package orders
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/md5"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -184,21 +181,10 @@ func build(body Body, key userkey.Material, session business.Session, submit tim
 	if err != nil {
 		return Request{}, "", errors.New("订单数据无法序列化")
 	}
-	keyBytes, err := base64.StdEncoding.DecodeString(key.Key)
+	encrypted, err := key.EncryptHex(raw)
 	if err != nil {
-		return Request{}, "", errors.New("订单加密密钥无效")
+		return Request{}, "", fmt.Errorf("订单%w", err)
 	}
-	block, err := aes.NewCipher(keyBytes)
-	if err != nil || len([]byte(key.IV)) != aes.BlockSize {
-		return Request{}, "", errors.New("订单加密参数无效")
-	}
-	padding := aes.BlockSize - len(raw)%aes.BlockSize
-	encrypted := make([]byte, len(raw)+padding)
-	copy(encrypted, raw)
-	for i := len(raw); i < len(encrypted); i++ {
-		encrypted[i] = byte(padding)
-	}
-	cipher.NewCBCEncrypter(block, []byte(key.IV)).CryptBlocks(encrypted, encrypted)
 	ms := submit.UnixMilli()
 	if ms < 0 {
 		return Request{}, "", errors.New("订单提交时间无效")
@@ -209,7 +195,7 @@ func build(body Body, key userkey.Material, session business.Session, submit tim
 	if !key.Valid(time.Now()) && !(allowExpiredKey && key.Present()) {
 		return Request{}, "", errors.New("订单加密参数已过期")
 	}
-	request := Request{hex.EncodeToString(encrypted), key.Version, (key.Created+3600)*1000 + ms%1000, body}
+	request := Request{encrypted, key.Version, (key.Created+3600)*1000 + ms%1000, body}
 	if wire != nil {
 		// Only lowercase cipher hex and integers are formatted here. User fields
 		// retain encoding/json escaping, without a second traversal.

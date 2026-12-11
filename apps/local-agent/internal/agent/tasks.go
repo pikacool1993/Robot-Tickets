@@ -74,6 +74,7 @@ func (s *Service) TaskView() (tasks.View, error) {
 					view.Tasks[i].PeopleUsable = false
 					view.Tasks[i].BusinessStatus = "waiting"
 					view.Tasks[i].BusinessMessage = "等待业务登录"
+					view.Tasks[i].AccountRestriction = ""
 				}
 				run := s.businessRuns[view.Tasks[i].ID]
 				grace := run != nil && !run.offlineSince.IsZero() && time.Since(run.offlineSince) < 18*time.Hour && run.session.Token != ""
@@ -83,6 +84,8 @@ func (s *Service) TaskView() (tasks.View, error) {
 				if b.Protocol == "yyb" && b.Account.Ref != "" {
 					view.Tasks[i].ProtocolAvatar = s.protocols.AvatarURL(b.Protocol, b.Account)
 				}
+			} else {
+				view.Tasks[i].AccountRestriction = ""
 			}
 		}
 	}

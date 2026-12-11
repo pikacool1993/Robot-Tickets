@@ -77,7 +77,11 @@ func (s *Service) taskViewLocked() tasks.View {
 				view.Tasks[i].AuthProtocol = b.Protocol
 				view.Tasks[i].Paused = b.Paused
 				cached, _ := s.tasks.Business(view.Tasks[i].ID)
-				if b.Status != "alive" || b.Paused || cached.Account != b.Protocol+":"+b.Account.Ref {
+				sameAccount := cached.Account == b.Protocol+":"+b.Account.Ref
+				if !sameAccount {
+					view.Tasks[i].AccountRestriction = ""
+				}
+				if b.Status != "alive" || b.Paused || !sameAccount {
 					view.Tasks[i].People = nil
 					view.Tasks[i].BusinessStatus = "waiting"
 					view.Tasks[i].BusinessMessage = "等待业务登录"
@@ -90,6 +94,7 @@ func (s *Service) taskViewLocked() tasks.View {
 				view.Tasks[i].People = nil
 				view.Tasks[i].BusinessStatus = ""
 				view.Tasks[i].BusinessMessage = ""
+				view.Tasks[i].AccountRestriction = ""
 			}
 		}
 	}

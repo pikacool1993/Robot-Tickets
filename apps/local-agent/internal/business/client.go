@@ -210,7 +210,7 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 		}
 		return nil
 	}
-	if strings.HasPrefix(path, "/fc/wx_api/v1/MatchCon/getBillRegion?") {
+	if strings.HasPrefix(path, "/fc/wx_api/v1/MatchCon/getBillRegion?") || strings.HasPrefix(path, memberUpdatePath+"?") {
 		return action()
 	}
 	return Retry(ctx, c.delay, action)

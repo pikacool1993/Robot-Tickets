@@ -9,6 +9,7 @@ import (
 
 	"robot/apps/local-agent-season/internal/business"
 	"robot/apps/local-agent-season/internal/protocols"
+	"robot/apps/local-agent-season/internal/userkey"
 )
 
 type businessAPI interface {
@@ -18,6 +19,7 @@ type businessAPI interface {
 	SeasonMembers(context.Context, business.Config, business.Session, int64) ([]business.SeasonMember, error)
 	CreateSeasonOrder(context.Context, business.Config, business.Session, int64, []business.SeasonMember, business.SeasonOrderAddress, time.Time) (business.SeasonOrderResult, error)
 	RefreshWithLogin(context.Context, business.Config, string, business.Session, func(context.Context) (string, error), func(string, string), func(business.Session)) (business.Session, []business.Person, error)
+	CheckAccountRestriction(context.Context, business.Config, business.Session, func(context.Context) (userkey.Material, error)) (business.AccountRestriction, error)
 }
 
 type businessRun struct {
@@ -30,6 +32,8 @@ type businessRun struct {
 	failures    int
 	automatic   bool
 	autoRetry   bool
+
+	restrictionCancel context.CancelFunc
 }
 
 func sameBinding(a, b protocols.Binding) bool {
@@ -131,6 +135,7 @@ func (s *Service) startReferenceLocked(id int64, b protocols.Binding, automatic 
 	}
 	if data.Account != account {
 		data.People = nil
+		data.AccountRestriction = ""
 	}
 	data.Account = account
 	s.stopTaskBusinessLocked(id)
@@ -162,7 +167,13 @@ func (s *Service) startReferenceLocked(id int64, b protocols.Binding, automatic 
 		defer done()
 		session, people, err := s.businessClient.RefreshWithLogin(s.taskNetworkContext(request, id), cfg, device, business.Session{}, func(ctx context.Context) (string, error) {
 			return runtime.MiniProgramCode(ctx, id, b, business.AppID)
-		}, func(string, string) {}, nil)
+		}, func(string, string) {}, func(session business.Session) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.businessRuns[id] == r && ctx.Err() == nil && s.requireTaskSession() == nil {
+				s.startAccountRestrictionCheckLocked(ctx, id, r, cfg, session)
+			}
+		})
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.businessRuns[id] != r || ctx.Err() != nil || s.requireTaskSession() != nil {
@@ -178,6 +189,14 @@ func (s *Service) startReferenceLocked(id int64, b protocols.Binding, automatic 
 		r.session = session
 		if business.IsTokenExpired(err) {
 			r.session = business.Session{}
+		}
+		if r.session.Token == "" && r.restrictionCancel != nil {
+			r.restrictionCancel()
+		}
+		// The account check may have saved a result while the reference list loaded.
+		data, readErr := s.tasks.Business(id)
+		if readErr != nil {
+			return
 		}
 		changed := !sameViewerList(data.People, people)
 		hadFailures := r.failures != 0

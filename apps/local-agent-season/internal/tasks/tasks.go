@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"robot/apps/local-agent-season/internal/business"
 	"robot/apps/local-agent-season/internal/store"
 )
 
@@ -52,8 +53,11 @@ type Task struct {
 	BusinessMessage string       `json:"businessMessage"`
 	People          []PersonView `json:"people"`
 
+	AccountRestriction business.AccountRestriction `json:"accountRestriction,omitempty"`
+
 	Note            string           `json:"note"`
 	ShippingAddress *ShippingAddress `json:"shippingAddress,omitempty"`
+	CSVRegistration *CSVRegistration `json:"csvRegistration,omitempty"`
 
 	WechatNickname string `json:"wechatNickname,omitempty"`
 	ProtocolAvatar string `json:"protocolAvatar,omitempty"`
@@ -344,11 +348,19 @@ func (s *Service) appendEvent(id int64, level, text string, at time.Time, retry 
 	return errors.New("任务不存在")
 }
 
-// Notes and addresses are committed together with their non-sensitive operation log.
-func (s *Service) SaveNote(id int64, note string) error {
+func normalizeNote(note string) (string, error) {
 	note = strings.TrimSpace(note)
 	if len([]rune(note)) > 500 {
-		return errors.New("任务备注不能超过 500 字")
+		return "", errors.New("任务备注不能超过 500 字")
+	}
+	return note, nil
+}
+
+// Notes and addresses are committed together with their non-sensitive operation log.
+func (s *Service) SaveNote(id int64, note string) error {
+	note, err := normalizeNote(note)
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -365,34 +377,42 @@ func (s *Service) SaveNote(id int64, note string) error {
 	}
 	return errors.New("任务不存在")
 }
+func normalizeAddress(address *ShippingAddress) (*ShippingAddress, error) {
+	if address == nil {
+		return nil, nil
+	}
+	copy := *address
+	f := &copy.Form
+	f.Province = strings.TrimSpace(f.Province)
+	f.City = strings.TrimSpace(f.City)
+	f.District = strings.TrimSpace(f.District)
+	f.Address = strings.TrimSpace(f.Address)
+	f.Name = strings.TrimSpace(f.Name)
+	f.Phone = strings.TrimSpace(f.Phone)
+	for _, v := range []string{f.Province, f.City, f.District, f.Name} {
+		if v == "" || len([]rune(v)) > 50 {
+			return nil, errors.New("请填写完整的省、市、区县及收货人，单项不超过 50 字")
+		}
+	}
+	if f.Address == "" || len([]rune(f.Address)) > 200 {
+		return nil, errors.New("请填写详细地址，最多 200 字")
+	}
+	if len(f.Phone) != 11 || f.Phone[0] != '1' {
+		return nil, errors.New("请填写有效的 11 位手机号")
+	}
+	for _, c := range f.Phone {
+		if c < '0' || c > '9' {
+			return nil, errors.New("手机号只能包含数字")
+		}
+	}
+	f.Region = []string{f.Province, f.City, f.District}
+	return &copy, nil
+}
+
 func (s *Service) SaveAddress(id int64, address *ShippingAddress) error {
-	if address != nil {
-		copy := *address
-		f := &copy.Form
-		f.Province = strings.TrimSpace(f.Province)
-		f.City = strings.TrimSpace(f.City)
-		f.District = strings.TrimSpace(f.District)
-		f.Address = strings.TrimSpace(f.Address)
-		f.Name = strings.TrimSpace(f.Name)
-		f.Phone = strings.TrimSpace(f.Phone)
-		for _, v := range []string{f.Province, f.City, f.District, f.Name} {
-			if v == "" || len([]rune(v)) > 50 {
-				return errors.New("请填写完整的省、市、区县及收货人，单项不超过 50 字")
-			}
-		}
-		if f.Address == "" || len([]rune(f.Address)) > 200 {
-			return errors.New("请填写详细地址，最多 200 字")
-		}
-		if len(f.Phone) != 11 || f.Phone[0] != '1' {
-			return errors.New("请填写有效的 11 位手机号")
-		}
-		for _, c := range f.Phone {
-			if c < '0' || c > '9' {
-				return errors.New("手机号只能包含数字")
-			}
-		}
-		f.Region = []string{f.Province, f.City, f.District}
-		address = &copy
+	address, err := normalizeAddress(address)
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -416,18 +436,26 @@ func (s *Service) SaveAddress(id int64, address *ShippingAddress) error {
 	return errors.New("任务不存在")
 }
 
-func (s *Service) SaveSelection(id int64, tiers, names []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func normalizeViewerNames(names []string) ([]string, error) {
 	if len(names) != 2 {
-		return errors.New("请填写两位观演人的姓名")
+		return nil, errors.New("请填写两位观演人的姓名")
 	}
 	names = []string{strings.TrimSpace(names[0]), strings.TrimSpace(names[1])}
 	for _, name := range names {
 		if len([]rune(name)) > 50 || strings.ContainsAny(name, "\r\n\t") {
-			return errors.New("观演人姓名格式无效")
+			return nil, errors.New("观演人姓名格式无效")
 		}
 	}
+	return names, nil
+}
+
+func (s *Service) SaveSelection(id int64, tiers, names []string) error {
+	names, err := normalizeViewerNames(names)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if len(tiers) > 0 {
 		if err := s.catalog.ValidateTiers(tiers); err != nil {
 			return err

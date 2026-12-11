@@ -7,6 +7,7 @@ import SeasonOrders from './SeasonOrders.vue'
 import IPPoolPanel from './IPPoolPanel.vue'
 import SeasonSalePanel from './SeasonSalePanel.vue'
 import TaskToast from './TaskToast.vue'
+import TaskCSVImport from './TaskCSVImport.vue'
 import OrderAlarm from './OrderAlarm.vue'
 import { confirmDialog } from './dialogKeyboard'
 
@@ -17,6 +18,7 @@ const logDialogOpen = ref(false)
 const props = defineProps<{ state: State; page: 'tasks' | 'orders' | 'ips' }>()
 const view = ref<TaskView>()
 const salePanel = ref<InstanceType<typeof SeasonSalePanel>>()
+const csvImport = ref<InstanceType<typeof TaskCSVImport>>()
 const ipBindings = ref<IPPoolView['bindings']>({})
 const notice = ref('')
 const tierSaveFailed = ref(false)
@@ -263,12 +265,14 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
     <IPPoolPanel v-if="page === 'ips'" />
     <SeasonOrders v-else-if="page === 'orders'" />
     <section v-else class="tw-body">
+      <TaskCSVImport ref="csvImport" @imported="reload" />
       <section class="tw-task-controls" aria-label="任务操作">
         <SeasonSalePanel ref="salePanel" :sale="view?.sale" :auto-refresh="view?.autoRefresh" :order-delay="view?.orderDelay" :busy="busy" @settings-saved="reload()" @sync="action(() => backend().RefreshSeasonSale())">
           <template #title><h1>任务 <span class="tw-task-count">{{ view?.tasks.length ?? 0 }}</span></h1></template>
           <div class="tw-toolbar">
             <div class="tw-task-search-actions">
               <button class="tw-primary" :disabled="busy || !view" @click="action(() => backend().CreateTask())">新建任务</button>
+              <button type="button" aria-haspopup="dialog" :disabled="busy || !view" @click="csvImport?.open()">导入任务</button>
               <div class="tw-search" role="search">
                 <input v-model="query" type="search" aria-label="搜索任务" placeholder="搜索任务" title="支持搜索编号、微信昵称、备注、观演人或档位" autocomplete="off" />
                 <button v-if="query" type="button" class="tw-search-clear" aria-label="清空搜索" @click="query = ''">清空</button>
@@ -302,7 +306,10 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
           <span class="tw-number">{{ task.id }}</span>
           <div class="tw-account">
             <div class="tw-account-avatar" aria-hidden="true">{{ (task.wechatNickname || '微').slice(0, 1) }}<img v-if="task.protocolAvatar" :src="task.protocolAvatar" alt="" @error="($event.target as HTMLImageElement).hidden = true" /></div>
-            <div class="tw-account-title"><strong :title="task.wechatNickname">{{ task.wechatNickname || (task.protocolStatus ? '已绑定账号' : '尚未授权') }}</strong></div>
+            <div class="tw-account-title">
+              <strong :title="task.wechatNickname">{{ task.wechatNickname || (task.protocolStatus ? '已绑定账号' : '尚未授权') }}</strong>
+              <span v-if="task.accountRestriction === 'blocked'" class="tw-account-blocked" title="该账号已被俱乐部拉黑">拉黑</span>
+            </div>
             <span class="tw-ip-exits" :title="ipLabel(task.id)">{{ ipLabel(task.id) }}</span>
             <div class="tw-account-badges">
               <span class="tw-status" :title="view?.runs[task.id]?.message || result?.skipped[task.id] || view?.runs[task.id]?.orderId || (task.paused && task.protocolStatus === 'alive' ? '点击刷新可恢复业务维护' : task.businessMessage)"><span class="tw-status-dot" aria-hidden="true"></span>{{ status(task) }}</span>
@@ -400,6 +407,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
           <section v-if="panel === 'people'" class="tw-reference">
             <h3>微信账号参考名单</h3>
             <p class="tw-note">仅供核对。{{ active.businessMessage }}</p>
+            <p v-if="active.accountRestriction === 'unknown'" class="tw-note">拉黑状态未确认</p>
             <div class="tw-people-actions">
               <button type="button" :disabled="busy || !canRefresh(active)" @click="refreshPeople">刷新名单</button>
               <button v-if="active.protocolStatus !== 'alive'" type="button" :disabled="busy" @click="openAuth(active)">前往授权</button>

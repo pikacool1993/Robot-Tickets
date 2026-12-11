@@ -21,6 +21,7 @@ type businessAPI interface {
 	Close()
 	Stock(context.Context, business.Config, business.Session, string) ([]byte, error)
 	RefreshWithLogin(context.Context, business.Config, string, business.Session, func(context.Context) (string, error), func(string, string), func(business.Session)) (business.Session, []business.Person, error)
+	CheckAccountRestriction(context.Context, business.Config, business.Session, func(context.Context) (userkey.Material, error)) (business.AccountRestriction, error)
 }
 
 type businessRun struct {
@@ -39,6 +40,8 @@ type businessRun struct {
 	keyEpoch        uint64
 	offlineSince    time.Time
 	refreshReady    bool
+
+	restrictionCancel context.CancelFunc
 }
 
 type persistedBusinessSession struct {
@@ -196,6 +199,7 @@ func (s *Service) reconcileBusinessLocked() {
 		changed := data.Account != account
 		if changed {
 			data.Account = account
+			data.AccountRestriction = ""
 			if t.ImportCount > 0 {
 				data.Selected = nil
 				data.ImportConfirmed = false
@@ -288,7 +292,10 @@ func (s *Service) startBusinessLocked(id int64, r *businessRun, refresh bool) {
 	data.Message = "正在获取观演人"
 	data.Usable = false
 	r.refresh.full = !refresh || r.session.Token == ""
-	if !refresh || r.session.Token == "" {
+	if r.refresh.full {
+		if r.restrictionCancel != nil {
+			r.restrictionCancel()
+		}
 		r.session = business.Session{}
 		data.Message = "正在获取小程序授权码并登录业务系统"
 	}
@@ -335,6 +342,7 @@ func (s *Service) runBusiness(id int64, r *businessRun, cfg business.Config, dev
 		if s.currentBusinessLocked(id, r) {
 			r.refresh.full = true
 			s.adoptOrderSessionLocked(id, r, session)
+			s.startAccountRestrictionCheckLocked(id, r, cfg, session)
 		}
 	})
 	s.mu.Lock()
@@ -350,6 +358,9 @@ func (s *Service) runBusiness(id int64, r *businessRun, cfg business.Config, dev
 	if session.Token != "" {
 		s.adoptOrderSessionLocked(id, r, session)
 	} else {
+		if r.restrictionCancel != nil {
+			r.restrictionCancel()
+		}
 		s.stopOrderKeysLocked(r)
 		if r.keys != nil {
 			r.keys.Clear()

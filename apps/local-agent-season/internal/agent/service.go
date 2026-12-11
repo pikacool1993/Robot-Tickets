@@ -69,6 +69,7 @@ type Service struct {
 	businessClient businessAPI
 
 	businessRuns map[int64]*businessRun
+	csvImport    *csvImportState
 
 	businessDone chan struct{}
 	mu           sync.Mutex
@@ -306,6 +307,7 @@ func (s *Service) Login(f Form) error {
 	return nil
 }
 func (s *Service) clearSession(notice string) {
+	s.csvImport = nil
 	s.resetSaleLocked()
 	if s.alarm != nil {
 		s.alarm.Stop()

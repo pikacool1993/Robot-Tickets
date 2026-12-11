@@ -229,6 +229,9 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 		}
 		return nil
 	}
+	if strings.HasPrefix(path, memberUpdatePath+"?") {
+		return action()
+	}
 	return Retry(ctx, c.delay, action)
 }
 func (c *Client) Login(ctx context.Context, cfg Config, deviceID, code string) (Session, error) {

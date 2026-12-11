@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"robot/apps/local-agent/internal/business"
 	"robot/apps/local-agent/internal/store"
 )
 
@@ -71,6 +72,8 @@ type Task struct {
 	Fingerprint    string   `json:"fingerprint"`
 	Logs           []Log    `json:"logs"`
 	Latest         *Log     `json:"latest"`
+
+	AccountRestriction business.AccountRestriction `json:"accountRestriction,omitempty"`
 }
 type document struct {
 	Business    map[int64]BusinessData `json:"business,omitempty"`

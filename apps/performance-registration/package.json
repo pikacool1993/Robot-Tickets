@@ -7,13 +7,18 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "android:sync": "pnpm build && cap sync android",
+    "android:build": "pnpm android:sync && cd android && .\\gradlew.bat assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
     "@supabase/supabase-js": "^2",
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.3",
     "@vitejs/plugin-vue": "^5.2.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.7",

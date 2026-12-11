@@ -496,7 +496,10 @@ async function deleteTask() {
           <span class="tw-number">{{ task.id }}</span>
           <div class="tw-account">
             <div class="tw-account-avatar" aria-hidden="true">{{ (task.wechatNickname || '微').slice(0, 1) }}<img v-if="task.protocolAvatar" :src="task.protocolAvatar" alt="" @error="($event.target as HTMLImageElement).hidden = true"/></div>
-            <div class="tw-account-title"><strong :title="task.wechatNickname">{{ task.wechatNickname || (task.protocolStatus ? '已绑定账号' : '尚未授权') }}</strong></div>
+            <div class="tw-account-title">
+              <strong :title="task.wechatNickname">{{ task.wechatNickname || (task.protocolStatus ? '已绑定账号' : '尚未授权') }}</strong>
+              <span v-if="task.accountRestriction === 'blocked'" class="tw-account-blocked" title="该账号已被俱乐部拉黑">拉黑</span>
+            </div>
             <span class="tw-ip-exits" :title="ipLabel(task.id)">{{ ipLabel(task.id) }}</span>
             <div class="tw-account-badges">
               <span class="tw-status" :title="taskStatus(task).detail"><span class="tw-status-dot" aria-hidden="true"></span>{{ taskStatus(task).label }}</span>
@@ -596,6 +599,7 @@ async function deleteTask() {
           </template>
           <template v-else-if="modal === 'people'">
  <p role="status">{{ active.businessMessage || '授权账号后自动获取观演人' }}</p>
+ <p v-if="active.accountRestriction === 'unknown'" class="tw-note">拉黑状态未确认</p>
  <p v-if="active.importNames?.length" class="tw-note">预定观演人：{{ active.importNames.join(' ') }} · {{ active.importCount }} 张</p>
  <p v-if="active.peopleComplete === false" class="tw-note">{{ active.importIssue || '已选观演人中有人已不存在或不可用，请重新选择完整购票人员。' }}</p>
  <p v-if="!active.peopleUsable" class="tw-note">{{ active.paused && active.protocolStatus === 'alive' ? '账号已在线，点击任务卡片操作区的“刷新”可恢复任务并获取观演人。' : '当前观演人暂不可选，原列表及勾选保留，业务登录和刷新成功后恢复。' }}</p>
@@ -676,6 +680,7 @@ async function deleteTask() {
 .tw-account{grid-column:2;grid-row:1;gap:2px;padding-left:42px;overflow:hidden;max-height:none;align-self:center}
 .tw-account-title{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0}
 .tw-account-title strong{min-width:0;font-size:14px}
+.tw-account-blocked{flex:none;border-radius:4px;padding:0 5px;background:#b62532;color:#fff;font-size:11px;font-weight:700;line-height:17px;white-space:nowrap}
 .tw-account-avatar{position:absolute;left:0;top:3px;width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--line);border-radius:9px;background:var(--soft);font-size:13px;color:var(--muted);overflow:hidden}
 .tw-account-avatar img{position:absolute;width:100%;height:100%;object-fit:cover}
 .tw-status{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;padding:1px 6px;border-radius:4px;font-size:11px;line-height:18px;color:var(--status-color);background:color-mix(in srgb,var(--status-color) 11%,transparent);white-space:nowrap}

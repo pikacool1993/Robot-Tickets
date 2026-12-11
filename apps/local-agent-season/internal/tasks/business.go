@@ -14,6 +14,8 @@ type BusinessData struct {
 	People     []business.Person `json:"people"`
 	Status     string            `json:"status"`
 	Message    string            `json:"message"`
+
+	AccountRestriction business.AccountRestriction `json:"accountRestriction,omitempty"`
 }
 type PersonView struct {
 	ID    string `json:"id"`
@@ -35,6 +37,7 @@ func cloneBusiness(in map[int64]BusinessData) map[int64]BusinessData {
 func fillBusinessView(t *Task, b BusinessData) {
 	t.BusinessStatus = b.Status
 	t.BusinessMessage = b.Message
+	t.AccountRestriction = b.AccountRestriction
 	t.People = []PersonView{}
 	for _, p := range b.People {
 		t.People = append(t.People, PersonView{p.ID, p.Name, maskPersonValue(p.Card), maskPersonValue(p.Phone), p.Self})
@@ -63,6 +66,23 @@ func (s *Service) SaveBusiness(id int64, b BusinessData) error {
 	}
 	return errors.New("任务不存在")
 }
+func (s *Service) SaveAccountRestriction(id int64, account string, restriction business.AccountRestriction) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.doc.Business[id]
+	if !ok || b.Account != account {
+		return errors.New("任务账号已变化")
+	}
+	if b.AccountRestriction == restriction {
+		return nil
+	}
+	next := s.clone()
+	b = next.Business[id]
+	b.AccountRestriction = restriction
+	next.Business[id] = b
+	return s.commit(next)
+}
+
 func (s *Service) DisableBusiness() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
