@@ -42,7 +42,7 @@ func TestUserEncryptionKeyUsesBoundProtocolAndRejectsStaleResponse(t *testing.T)
 					_ = json.Unmarshal(body["ref"], &ref)
 					_ = json.Unmarshal(body["app_id"], &app)
 					_ = json.Unmarshal(body["payload"], &payload)
-					if ref != "account-ref" || app != "test-app" || r.URL.Path != "/wxapp/operateWxData" {
+					if ref != "account-ref" || app != "test-app" || r.URL.Path != "/robot/wxapp/operateWxData" {
 						t.Error("wrong YYB key request")
 					}
 				}

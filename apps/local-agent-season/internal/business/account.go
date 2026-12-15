@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"robot/apps/local-agent-season/internal/netdebug"
 	"robot/apps/local-agent-season/internal/userkey"
+	"strconv"
 	"time"
 )
 
@@ -21,14 +23,37 @@ const (
 	memberUpdatePath                      = "/fc/wx_api/v1/Member/updateUserInfo"
 )
 
+// The member endpoint returns gender as either a JSON integer or numeric string.
+// Updates retain the numeric representation required by the existing payload.
+type memberGender int
+
+func (g *memberGender) UnmarshalJSON(raw []byte) error {
+	var value int
+	if len(raw) > 0 && raw[0] == '"' {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return err
+		}
+		parsed, err := strconv.Atoi(text)
+		if err != nil {
+			return errors.New("会员性别必须为整数或整数字符串")
+		}
+		value = parsed
+	} else if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*g = memberGender(value)
+	return nil
+}
+
 type memberProfile struct {
-	AvatarURL string `json:"avatar_url"`
-	Nickname  string `json:"nickname"`
-	Gender    int    `json:"gender"`
-	Birthday  string `json:"birthday"`
-	Province  string `json:"province"`
-	City      string `json:"city"`
-	District  string `json:"district"`
+	AvatarURL string       `json:"avatar_url"`
+	Nickname  string       `json:"nickname"`
+	Gender    memberGender `json:"gender"`
+	Birthday  string       `json:"birthday"`
+	Province  string       `json:"province"`
+	City      string       `json:"city"`
+	District  string       `json:"district"`
 }
 
 // CheckAccountRestriction uses the same profile round trip as the legacy client.
@@ -61,6 +86,7 @@ func (c *Client) CheckAccountRestriction(ctx context.Context, cfg Config, sessio
 	if err != nil {
 		return RestrictionUnknown, errors.New("会员资料无法序列化")
 	}
+	netdebug.Body(ctx, "N1", "POST", memberUpdatePath, "加密前资料", 0, raw)
 	encrypted, err := key.EncryptHex(raw)
 	if err != nil {
 		return RestrictionUnknown, err

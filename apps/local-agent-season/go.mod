@@ -47,3 +47,7 @@ require (
 )
 
 replace robot/apps/cloud-server => ../cloud-server
+
+require robot/packages/proxyconfig v0.0.0
+
+replace robot/packages/proxyconfig => ../../packages/proxyconfig

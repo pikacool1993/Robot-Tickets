@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"robot/apps/local-agent-season/internal/userkey"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,13 +20,15 @@ import (
 func TestCheckAccountRestrictionUsesLegacyProfileUpdate(t *testing.T) {
 	for _, tc := range []struct {
 		name, response string
+		stringGender   bool
 		want           AccountRestriction
 	}{
-		{"clear", `{"code":1,"data":{"black":0}}`, RestrictionClear},
-		{"blocked", `{"code":1,"data":{"black":2}}`, RestrictionBlocked},
-		{"missing", `{"code":1,"data":{}}`, RestrictionUnknown},
-		{"null", `{"code":1,"data":{"black":null}}`, RestrictionUnknown},
-		{"business failure", `{"code":2,"data":{"black":0}}`, RestrictionUnknown},
+		{"string gender", `{"code":1,"data":{"black":0}}`, true, RestrictionClear},
+		{"clear", `{"code":1,"data":{"black":0}}`, false, RestrictionClear},
+		{"blocked", `{"code":1,"data":{"black":2}}`, false, RestrictionBlocked},
+		{"missing", `{"code":1,"data":{}}`, false, RestrictionUnknown},
+		{"null", `{"code":1,"data":{"black":null}}`, false, RestrictionUnknown},
+		{"business failure", `{"code":2,"data":{"black":0}}`, false, RestrictionUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const keyBytes = "0123456789012345"
@@ -41,7 +44,11 @@ func TestCheckAccountRestrictionUsesLegacyProfileUpdate(t *testing.T) {
 					if call != 1 {
 						t.Error("expected profile read first")
 					}
-					io.WriteString(w, `{"code":1,"data":{"nickname":"球迷","avatar_url":"avatar","gender":1,"birthday":"2000-01-01","province":"四川省","city":"成都市","district":"青羊区","black":1}}`)
+					body := `{"code":1,"data":{"nickname":"球迷","avatar_url":"avatar","gender":1,"birthday":"2000-01-01","province":"四川省","city":"成都市","district":"青羊区","black":1}}`
+					if tc.stringGender {
+						body = strings.Replace(body, `"gender":1`, `"gender":"1"`, 1)
+					}
+					io.WriteString(w, body)
 				case memberUpdatePath:
 					if call != 2 {
 						t.Error("expected one profile update after the read")
@@ -83,5 +90,24 @@ func TestCheckAccountRestrictionUsesLegacyProfileUpdate(t *testing.T) {
 				t.Fatal("expected member read followed by a single update")
 			}
 		})
+	}
+}
+
+func TestMemberGenderParsing(t *testing.T) {
+	for _, raw := range []string{`1`, `"1"`, `0`, `"2"`, `null`} {
+		var value memberGender
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatalf("valid %s: %v", raw, err)
+		}
+		encoded, _ := json.Marshal(value)
+		if strings.HasPrefix(string(encoded), `"`) {
+			t.Fatal("gender update must be numeric")
+		}
+	}
+	for _, raw := range []string{`"invalid"`, `1.5`, `true`, `{}`} {
+		var value memberGender
+		if json.Unmarshal([]byte(raw), &value) == nil {
+			t.Fatalf("invalid gender accepted %s", raw)
+		}
 	}
 }

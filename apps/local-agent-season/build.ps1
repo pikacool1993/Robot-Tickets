@@ -47,14 +47,16 @@ try {
         $env:CGO_ENABLED = "0"
         # Build protocol programs from source on every delivery; never ship stale prebuilt EXEs.
         foreach ($kind in @("yyb", "wechat")) {
-            $sourceRoot = Join-Path $PSScriptRoot "../../protocol-services/$kind"
+            $sourceKind = if ($kind -eq "yyb") { "yyb-enhanced" } else { $kind }
+            $sourceRoot = Join-Path $PSScriptRoot "../../protocol-services/$sourceKind"
             $targetRoot = Join-Path $OutputDir "protocols/$kind"
             New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
             $protocolExe = if ($kind -eq "yyb") { "yyb-go.exe" } else { "wechat_win.exe" }
             $entry = if ($kind -eq "yyb") { "./cmd/yyb-go" } else { "." }
             Push-Location $sourceRoot
             try {
-                go build -trimpath -ldflags "-s -w" -o (Join-Path $targetRoot $protocolExe) $entry
+                $protocolFlags = if ($kind -eq "yyb") { "-s -w -X yyb_go/internal/version.Commit=90d5c979b7a2c8353b057064c79d6cb2c3f804fa" } else { "-s -w" }
+                go build -trimpath -ldflags $protocolFlags -o (Join-Path $targetRoot $protocolExe) $entry
                 if ($LASTEXITCODE -ne 0) { throw "$kind build failed; close the running protocol before replacing its EXE." }
             } finally { Pop-Location }
             if ($kind -eq "yyb") {

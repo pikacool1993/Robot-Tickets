@@ -14,7 +14,7 @@ onUnmounted(()=>{alive=false;if(timer)clearTimeout(timer)})
  <section v-if="settings" class="order-alarm-settings">
   <h3>新订单铃声</h3>
   <div class="alarm-settings-row"><label><input type="checkbox" :checked="state?.enabled||false" :disabled="busy||!state" @change="act(()=>backend().SaveOrderAlarm(($event.target as HTMLInputElement).checked))"/>开启铃声</label><div><button type="button" :disabled="busy" @click="act(()=>backend().PreviewOrderAlarm())">试听铃声</button><button type="button" :disabled="busy||!(state?.active||state?.count||state?.error)" @click="act(()=>backend().StopOrderAlarm())">停止铃声</button></div></div>
-  <p>新订单循环提醒，需手动停止。开关保存在本机；试听不改变开关。</p>
+  <p>循环提醒，需手动停止。</p>
   <p v-if="state?.error||error" class="alarm-error" role="alert">{{ state?.error||error }}</p>
  </section>
  <template v-else>

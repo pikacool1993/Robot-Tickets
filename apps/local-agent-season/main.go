@@ -50,6 +50,20 @@ func (a *App) focus() {
 		wruntime.WindowShow(ctx)
 	}
 }
+
+// UpdateWindowSizeTitle uses the same logical window dimensions as Wails startup options.
+func (a *App) UpdateWindowSizeTitle() {
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx == nil {
+		return
+	}
+	width, height := wruntime.WindowGetSize(ctx)
+	if width > 0 && height > 0 {
+		wruntime.WindowSetTitle(ctx, fmt.Sprintf("看个球 · 套票客户端 · %d × %d", width, height))
+	}
+}
 func (a *App) GetState() agent.State                  { return a.service.Snapshot() }
 func (a *App) GetRememberedForm() (agent.Form, error) { return a.service.Remembered() }
 func (a *App) Login(form agent.Form) error {
@@ -159,7 +173,7 @@ func main() {
 	}
 	app := &App{service: service, clientLogs: clientLogs, logger: logger}
 	lockID := fmt.Sprintf("robot-season-agent-%x", sha256.Sum256([]byte(strings.ToLower(root))))
-	err = wails.Run(&options.App{Title: "看个球 · 套票客户端", Width: 1600, Height: 960, MinWidth: 1280, MinHeight: 720, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
+	err = wails.Run(&options.App{Title: "看个球 · 套票客户端", Width: 1100, Height: 820, MinWidth: 1100, MinHeight: 820, BackgroundColour: options.NewRGB(23, 30, 41), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: app.startup, OnBeforeClose: app.beforeClose, Bind: []interface{}{app}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: lockID, OnSecondInstanceLaunch: func(_ options.SecondInstanceData) { app.focus() }}, Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview"), Theme: windows.Dark}})
 	if err != nil {
 		logger.Error("desktop runtime failed")
 		fatal("桌面窗口启动失败，请检查 WebView2 是否正确安装")

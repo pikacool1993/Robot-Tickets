@@ -11,6 +11,9 @@ import (
 
 const maxLogTextBytes = 1024
 
+// Evict oldest complete debug entries once the memory budget is reached.
+const maxDebugLogBytes = 32 << 20
+
 var logSequence atomic.Uint64
 
 type debugEntry struct {
@@ -19,6 +22,7 @@ type debugEntry struct {
 }
 
 type debugBuffer struct {
+	bytes  int
 	all    list.List
 	byTask map[int64][]*list.Element
 }
@@ -27,8 +31,9 @@ func (b *debugBuffer) add(id int64, text string, at time.Time) {
 	if b.byTask == nil {
 		b.byTask = make(map[int64][]*list.Element)
 	}
-	if len(text) > maxLogTextBytes {
-		text = strings.ToValidUTF8(text[:maxLogTextBytes], "") + "…"
+	text = strings.ToValidUTF8(text, "�")
+	for b.all.Len() > 0 && b.bytes+len(text) > maxDebugLogBytes {
+		b.remove(b.all.Front())
 	}
 	if entries := b.byTask[id]; len(entries) == 200 {
 		b.remove(entries[0])
@@ -38,10 +43,13 @@ func (b *debugBuffer) add(id int64, text string, at time.Time) {
 	}
 	e := b.all.PushBack(debugEntry{id, Log{ID: logSequence.Add(1), Count: 1, At: at.Format(time.RFC3339Nano), Level: "debug", Text: text}})
 	b.byTask[id] = append(b.byTask[id], e)
+	b.bytes += len(text)
 }
 
 func (b *debugBuffer) remove(e *list.Element) {
-	id := e.Value.(debugEntry).task
+	entry := e.Value.(debugEntry)
+	id := entry.task
+	b.bytes -= len(entry.log.Text)
 	entries := b.byTask[id]
 	// Both eviction paths remove the oldest entry for that task.
 	entries[0] = nil

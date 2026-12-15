@@ -3,7 +3,9 @@ package tasks
 import (
 	"bytes"
 	"robot/apps/local-agent-season/internal/store"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRuntimeLogsStayOutOfTaskDocument(t *testing.T) {
@@ -61,5 +63,24 @@ func TestRuntimeLogsStayOutOfTaskDocument(t *testing.T) {
 	got := reloaded.Snapshot().Tasks[0]
 	if got.Note != "kept note" || len(got.Logs) != 0 || len(reloaded.DebugLogs(task.ID)) != 0 {
 		t.Fatal("unexpected data after restart")
+	}
+}
+
+func TestDebugBodiesStayCompleteAndMemoryBounded(t *testing.T) {
+	var buffer debugBuffer
+	body := strings.Repeat("完整正文", 2000)
+	buffer.add(1, body, time.Now())
+	if got := buffer.byTask[1][0].Value.(debugEntry).log.Text; got != body {
+		t.Fatal("debug body truncated")
+	}
+	large := strings.Repeat("x", maxDebugLogBytes/2+1)
+	buffer.add(2, large, time.Now())
+	buffer.add(3, large, time.Now())
+	if buffer.bytes > maxDebugLogBytes || buffer.all.Len() != 1 {
+		t.Fatal("debug memory budget not enforced")
+	}
+	buffer.retain(nil)
+	if buffer.bytes != 0 || buffer.all.Len() != 0 {
+		t.Fatal("retained debug byte count")
 	}
 }

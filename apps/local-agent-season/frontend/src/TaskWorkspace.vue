@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import RuntimeLogView from './RuntimeLogView.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { backend, type AddressForm, type AuthAttempt, type IPPoolView, type Person, type State, type Task, type TaskView } from './bridge'
+import { backend, type AddressForm, type AuthAttempt, type IPPoolView, type Person, type State, type Task, type TaskView, type ProxyProfile, type ScanProxy } from './bridge'
 import ScanAuthorization from './ScanAuthorization.vue'
 import SeasonOrders from './SeasonOrders.vue'
-import IPPoolPanel from './IPPoolPanel.vue'
+import IPPoolsPage from './IPPoolsPage.vue'
 import SeasonSalePanel from './SeasonSalePanel.vue'
 import TaskToast from './TaskToast.vue'
 import TaskCSVImport from './TaskCSVImport.vue'
@@ -126,10 +126,11 @@ function status(t: Task) {
  if (run(t.id) === 'session_expired') return '会话已失效'
  if (run(t.id) === 'maintenance') return '维护中'
  if (run(t.id) === 'maintenance_failed') return '维护失败'
+ if (t.protocolStatus === 'missing') return '账号不存在'
  if (t.protocolStatus === 'expired') return '需重新授权'
  if (!t.protocolStatus) return '待授权'
  if (t.paused) return '维护已暂停'
- if (t.protocolStatus !== 'alive') return '检查中'
+ if (t.protocolStatus !== 'alive') return '状态未知'
  if (t.businessStatus === 'loading') return '准备中'
  if (['failed', 'config_error', 'blocked'].includes(t.businessStatus)) return '需处理'
  if (!t.shippingAddress || t.viewerNames?.filter(Boolean).length !== 2 || !t.tierNames?.length) return '待配置'
@@ -166,6 +167,9 @@ async function open(t: Task, mode: typeof panel.value) {
  note.value = t.note
  await nextTick()
  if (!dialog.value?.open) dialog.value?.showModal()
+ if (mode === 'auth' || mode === 'reauth') {
+  scanProfile.value = null; scanProvince.value = ''; scanCity.value = ''; scanOnly.value = true; scanError.value = ''
+ }
  if (mode === 'auth') void authorize()
 }
 function openAuth(t: Task) {
@@ -175,8 +179,15 @@ function confirmReauthorization() {
  panel.value = 'auth'
  void authorize()
 }
+const scanProfiles=ref<ProxyProfile[]>([]),scanProfile=ref<number|null>(null),scanProvince=ref(''),scanCity=ref(''),scanOnly=ref(true),scanError=ref('')
+async function loadScanProfiles(){if(props.state.authProtocol!=='yyb')return;try{scanProfiles.value=await backend().GetProxyProfiles();scanError.value=''}catch(e){scanError.value=message(e)}}
 function authorize() {
- return action(async () => { attempt.value = await backend().BeginAuthorization(activeID.value) }, true)
+ if (props.state.authProtocol === 'yyb' && !scanProfiles.value.length) void loadScanProfiles()
+ return action(async () => {
+  const id = activeID.value
+  const options: ScanProxy = {provider_profile_id: scanProfile.value, region_province: scanProvince.value, region_city: scanCity.value, scan_only: !!scanProfile.value && scanOnly.value}
+  attempt.value = props.state.authProtocol === 'yyb' ? await backend().BeginAuthorizationWithProxy(id, options) : await backend().BeginAuthorization(id)
+ }, true)
 }
 function toggle(name: string, checked: boolean) {
  picked.value = checked ? [...picked.value, name] : picked.value.filter(x => x !== name)
@@ -262,7 +273,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
         </TaskToast>
       </div>
     </Teleport>
-    <IPPoolPanel v-if="page === 'ips'" />
+    <IPPoolsPage v-if="page === 'ips'" :protocol="state.authProtocol" />
     <SeasonOrders v-else-if="page === 'orders'" />
     <section v-else class="tw-body">
       <TaskCSVImport ref="csvImport" @imported="reload" />
@@ -314,7 +325,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             <div class="tw-account-badges">
               <span class="tw-status" :title="view?.runs[task.id]?.message || result?.skipped[task.id] || view?.runs[task.id]?.orderId || (task.paused && task.protocolStatus === 'alive' ? '点击刷新可恢复业务维护' : task.businessMessage)"><span class="tw-status-dot" aria-hidden="true"></span>{{ status(task) }}</span>
               <span class="tw-account-connection">
-                <span class="tw-account-state" :class="{ online: task.protocolStatus === 'alive' }">{{ task.protocolStatus === 'alive' ? '微信在线' : task.protocolStatus === 'expired' ? '授权失效' : task.protocolStatus ? '微信待检查' : '未绑定微信' }}</span>
+                <span class="tw-account-state" :class="{ online: task.protocolStatus === 'alive' }">{{ task.protocolStatus === 'alive' ? '微信在线' : task.protocolStatus === 'expired' ? '授权失效' : task.protocolStatus === 'missing' ? '账号不存在' : task.protocolStatus ? '状态未知' : '未绑定微信' }}</span>
                 <span class="tw-account-protocol">{{ state.authProtocol === 'yyb' ? 'YYB' : '微信协议' }}</span>
               </span>
             </div>
@@ -430,7 +441,12 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
             </div>
             <p v-if="!active.people?.length" class="tw-note">暂无参考观演人。</p>
           </section>
-          <ScanAuthorization v-if="panel === 'auth'" :task-id="activeID" :client-number="state.clientNumber" :protocol="attempt?.protocol || state.authProtocol" :image="safeImage" :status="attempt?.status || 'creating'" :message="dialogError || attempt?.message || ''" :remaining="authRemaining" :busy="busy" :logged-in="active.protocolStatus === 'alive'" @refresh="authorize" />
+          <div v-if="panel === 'auth'">
+ <div v-if="state.authProtocol==='yyb'" class="scan-proxy-options">
+ <label>本次扫码代理<select v-model="scanProfile" :disabled="busy"><option :value="null">继承全局连接设置</option><option v-for="p in scanProfiles" :key="p.id" :value="p.id">{{p.name}}</option></select></label><button :disabled="busy" @click="loadScanProfiles">刷新配置</button>
+ <template v-if="scanProfile"><label>省份<input v-model="scanProvince" placeholder="留空不限地区" :disabled="busy"/></label><label>城市<input v-model="scanCity" placeholder="留空不限城市" :disabled="busy"/></label><label><input type="checkbox" v-model="scanOnly" :disabled="busy"/>仅本次扫码使用代理，成功后直连</label><small>重新取码后生效。动态代理可能扣费，不自动保活。</small></template><small v-if="scanError">{{scanError}}</small></div>
+          <ScanAuthorization :task-id="activeID" :client-number="state.clientNumber" :protocol="attempt?.protocol || state.authProtocol" :image="safeImage" :status="attempt?.status || 'creating'" :message="dialogError || attempt?.message || ''" :remaining="authRemaining" :busy="busy" :logged-in="active.protocolStatus === 'alive'" @refresh="authorize" />
+          </div>
           <template v-if="panel === 'reauth'">
             <p>任务 {{ state.clientNumber }}-{{ activeID }} 已登录协议账号，确认重新扫码授权吗？</p>
             <p class="tw-note">新授权成功后才会替换绑定。</p>
@@ -454,3 +470,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); if (ipTimer) clearInterval(
 
 <style scoped src="./workspace-dialog.css"></style>
 <style scoped src="./task-workspace.css"></style>
+
+<style scoped>
+.scan-proxy-options{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;font-size:11px}.scan-proxy-options label{margin:0;display:flex;align-items:center;gap:5px}.scan-proxy-options select,.scan-proxy-options input:not([type=checkbox]){max-width:160px;min-width:0;color:var(--app-ink);background:var(--app-panel);border:1px solid var(--app-line);border-radius:5px;padding:5px}.scan-proxy-options small{width:100%;color:var(--app-warning)}
+</style>

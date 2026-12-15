@@ -4,7 +4,7 @@ export interface TaskLog { id: number; count: number; at: string; text: string; 
 export interface AddressForm { province: string; city: string; district: string; address: string; name: string; phone: string; region: string[] }
 export interface ShippingAddress { form: AddressForm }
 export interface Person { id: string; name: string; card: string; phone: string; self: boolean }
-export interface ProtocolStatus { kind: string; state: string; address: string; proxy: string; retries: number; message: string; affected: number[] }
+export interface ProtocolStatus { version?: string; kind: string; state: string; address: string; proxy: string; retries: number; message: string; affected: number[] }
 export interface AuthAttempt { id: string; taskID: number; protocol: string; image: string; status: string; message: string; expiresAt: string }
 export interface IPEntry { id:string; ip:string;port:number;user:string;expires:string;enabled:boolean;status:string;bound:number;testedAt:string;testMS:number;testResult:string }
 export interface IPPool { direct:boolean;includeDirect:boolean;threshold:number;cooldownSec:number;entries:IPEntry[] }
@@ -24,6 +24,7 @@ export interface TaskCSVRow {
 export interface TaskCSVPreview { rows: TaskCSVRow[]; created: number }
 export interface SeasonOrder { id: string; taskId: number; saleName: string; tierName: string; viewerNames: string[]; createdAt: string }
 interface Backend {
+ UpdateWindowSizeTitle():Promise<void>;  GetProxyProfiles():Promise<ProxyProfile[]>; SaveProxyProfile(v:ProxyInput):Promise<void>; DeleteProxyProfile(id:number):Promise<void>; TestProxyProfile(id:number,province:string,city:string):Promise<ProxyTest>; GetProxyAccounts():Promise<ProxyAccount[]>; GetAccountProxy(ref:string):Promise<ProxySetting>; SaveAccountProxy(v:ProxySetting):Promise<void>; OpenYYBBackend():Promise<void>; BeginAuthorizationWithProxy(id:number,v:ScanProxy):Promise<AuthAttempt>;
  GetSeasonOrders(): Promise<SeasonOrder[]>
  GetTaskPersonDetails(id: number, personID: string): Promise<Person>
  SaveAutoRefreshSettings(settings: AutoRefreshSettings): Promise<void>; SaveSeasonOrderDelay(settings: SeasonOrderDelay): Promise<void>; GetFeishuStatus(): Promise<FeishuStatus>; TestFeishu(): Promise<void>
@@ -44,3 +45,10 @@ export function backend(): Backend {
  if (!window.go?.main?.App) throw new Error('请通过看个球套票客户端打开此界面')
  return window.go.main.App
 }
+
+export interface ProxyProfile { id:number; name:string; provider:string; proxy_type:string; trade_no:string; authorization_mode:string; address:string; username:string; has_secret:boolean; bound:number }
+export interface ProxyInput { id:number; name:string; provider:string; proxy_type:string; trade_no:string; api_key:string; authorization_mode:string; address:string; username:string; password:string }
+export interface ProxyAccount { id:number; openid:string; nickname:string|null; status:string|null }
+export interface ProxySetting { ref:string; mode:string; provider_profile_id:number|null; region_province:string; region_city:string; region_code:string; protocol_proxy_mode:string; refresh_ahead_minutes:number; keepalive_supported?:boolean; keepalive_note?:string }
+export interface ScanProxy { provider_profile_id:number|null; mode?:string; region_province:string; region_city:string; scan_only:boolean }
+export interface ProxyTest { resolved:boolean; proxy:string; exit_ip:string; exit_country:string; exit_region:string; exit_city:string; probe_error:string }

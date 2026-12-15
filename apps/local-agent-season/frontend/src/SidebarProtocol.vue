@@ -36,6 +36,8 @@ async function refresh() {
   }
 }
 
+async function openYYBBackend(){if(!window.confirm('Enhanced 高级后台可以修改和删除账号，可能影响客户端业务绑定。请谨慎操作，相关后果由操作者承担。'))return;try{await backend().OpenYYBBackend()}catch(e){actionError.value=String(e)}}
+
 function ask(action: 'stop' | 'restart') {
   pending.value = action
   actionError.value = ''
@@ -72,13 +74,14 @@ onUnmounted(() => {
   <section class="sidebar-service" :class="{ 'sidebar-service-collapsed': collapsed }" aria-label="协议服务">
     <div v-show="!collapsed">
       <strong>{{ label }}协议</strong><span :data-state="statusError ? 'failed' : status?.state" role="status">{{ stateLabel }}</span>
-      <small v-if="status">{{ status.address }} · {{ status.proxy || '直连' }}</small>
+      <small v-if="status">{{ status.address }} · {{ status.proxy || '直连' }}<template v-if="status.version"> · {{ status.version }}</template></small>
     </div>
     <div v-show="!collapsed">
       <button type="button" :disabled="disabled || busy || status?.state === 'running' || status?.state === 'starting'" @click="control('start')">启动协议</button>
       <button type="button" :disabled="disabled || busy" @click="ask('restart')">重启</button>
       <button type="button" :disabled="disabled || busy || status?.state === 'stopped'" @click="ask('stop')">关闭协议</button>
     </div>
+    <button v-if="!collapsed && kind === 'yyb'" type="button" :disabled="disabled || busy || status?.state !== 'running'" @click="openYYBBackend">打开管理后台</button>
     <p v-if="!collapsed && (statusError || status?.message || (actionError && !confirmation?.open))" role="alert">
       {{ statusError || (confirmation?.open ? '' : actionError) || status?.message }}
     </p>
@@ -97,7 +100,7 @@ onUnmounted(() => {
         </div>
         <div class="tw-dialog-footer">
           <span>{{ busy ? '处理中…' : '' }}</span>
-          <div><button type="button" :disabled="busy" @click="confirmation?.close()">取消</button><button type="button" class="tw-primary" :disabled="busy || disabled" @click="control(pending)">确认{{ actionLabel }}</button></div>
+          <div><button type="button" :disabled="busy" @click="confirmation?.close()">取消</button><button type="button"  :class="pending === 'stop' ? 'tw-danger' : 'tw-primary'" :disabled="busy || disabled" @click="control(pending)">确认{{ actionLabel }}</button></div>
         </div>
       </dialog>
     </Teleport>

@@ -6,7 +6,10 @@ const debug = ref(false), remote = ref<TaskLog[]>([]), list = ref<HTMLElement>()
 const count = ref(0), updated = ref(false), copying = ref(false), note = ref(''), loadError = ref('')
 const labels: Record<string,string> = {debug:'调试',info:'普通',success:'成功',warning:'提醒',warn:'提醒',error:'错误'}
 const entries = computed(() => props.taskId && !debug.value ? props.entries ?? [] : remote.value)
-const newest = computed(() => [...entries.value].reverse())
+const category=ref('全部')
+function logCategory(text:string){if(text.startsWith('[代理]'))return '代理';if(/账号|扫码|授权/.test(text))return '账号';if(/协议|YYB/.test(text))return '协议';if(/任务/.test(text))return '任务';return '系统'}
+const newest = computed(() => entries.value.filter(e=>category.value==='全部'||logCategory(e.text)===category.value).reverse())
+watch(category,()=>void nextTick(toTop))
 let timer: ReturnType<typeof setInterval>, revision = 0, loading = false, alive = true
 async function load() {
  if ((!debug.value && props.taskId) || loading) return
@@ -60,18 +63,18 @@ const format = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', hour:
  <div class="runtime-logs">
   <div class="log-bar">
    <label v-if="taskId">日志类型 <select v-model="debug"><option :value="false">普通</option><option :value="true">调试</option></select></label>
-   <span>{{ entries.length }} / 200 条</span>
+   <label>分类 <select v-model="category"><option v-for="name in ['全部','系统','任务','协议','账号','代理']" :key="name">{{name}}</option></select></label><span>{{ newest.length }} / 200 条</span>
   </div>
   <button v-show="count || updated" type="button" class="new-logs" @click="toTop">{{ count ? '有 ' + count + ' 条新日志' : '有日志更新' }} · 点击查看</button>
   <p v-if="loadError" role="alert">{{ loadError }}</p>
   <div ref="list" class="log-list" @scroll="onScroll">
-   <p v-if="!entries.length && !loadError">{{ debug ? '暂无调试日志；启动时设置 ROBOT_DEBUG=1 后记录。' : '本次运行暂无日志。' }}</p>
+   <p v-if="!newest.length && !loadError">{{ debug ? '暂无调试日志；启动时设置 ROBOT_DEBUG=1 后记录。' : '本次运行暂无日志。' }}</p>
    <article v-for="entry in newest" :key="entry.id" :data-log-id="entry.id">
     <div class="meta"><time :datetime="entry.at">{{ format.format(new Date(entry.at)) }}</time><span :data-level="entry.level">{{ labels[entry.level || 'info'] || entry.level }}</span><span v-if="entry.count > 1">连续 {{ entry.count }} 次 · 上方为最近时间</span></div>
     <p>{{ entry.text }}</p>
    </article>
   </div>
-  <div class="log-bar"><span role="status">{{ note }}</span><button type="button" :disabled="copying || !entries.length" @click="copy">{{ copying ? '正在复制…' : '复制日志' }}</button></div>
+  <div class="log-bar"><span role="status">{{ note }}</span><button type="button" :disabled="copying || !entries.length" @click="copy">{{ copying ? '正在复制…' : '复制全部日志' }}</button></div>
  </div>
 </template>
 

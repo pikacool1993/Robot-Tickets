@@ -26,21 +26,21 @@ func TestMain(m *testing.M) {
 		mux.HandleFunc("/robot/health", func(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{"instance": os.Getenv("ROBOT_PROTOCOL_INSTANCE"), "service": "yyb", "pid": os.Getpid()})
 		})
-		mux.HandleFunc("/qr", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/robot/qr", func(w http.ResponseWriter, r *http.Request) {
 			id := count.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"session_id": strconv.FormatInt(id, 10), "image_base64": "data:image/png;base64,dGVzdA=="}})
 		})
-		mux.HandleFunc("/qr/", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/robot/qr/", func(w http.ResponseWriter, r *http.Request) {
 			data := any(map[string]string{"status": "authorized"})
 			if r.URL.Path[len(r.URL.Path)-7:] == "confirm" {
 				data = map[string]any{"openid": "12", "nickname": "测试账号"}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data})
 		})
-		mux.HandleFunc("/accounts/refresh", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/robot/account", func(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"status": "alive"}})
 		})
-		mux.HandleFunc("/accounts", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(map[string]any{"code": 0}) })
+		mux.HandleFunc("/robot/accounts", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(map[string]any{"code": 0}) })
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer "+os.Getenv("ROBOT_PROTOCOL_TOKEN") {
 				w.WriteHeader(401)

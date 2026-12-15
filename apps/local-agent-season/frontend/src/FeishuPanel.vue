@@ -10,7 +10,7 @@ async function poll() {
 }
 async function test() {
  busy.value=true;error.value='';message.value=''
- try{await backend().TestFeishu();message.value='测试消息已加入队列，请查看发送结果。'}
+ try{await backend().TestFeishu();message.value='测试消息已排队'}
  catch(e){error.value=e instanceof Error?e.message:String(e)}finally{busy.value=false}
 }
 function time(value?:string){return value&&!value.startsWith('0001-')?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—'}
@@ -23,7 +23,7 @@ onUnmounted(()=>{alive=false;if(timer)clearTimeout(timer)})
    <div class="feishu-row"><span>{{ status.enabled?'通知已开启':'通知已关闭' }} · {{ status.configured?'已配置':'未配置' }}</span><button type="button" :disabled="busy||!status.enabled||!status.configured" @click="test">发送测试</button></div>
    <p v-if="status.maskedWebhook">{{ status.maskedWebhook }}</p>
    <div class="feishu-events"><span>订单创建：{{ status.orderCreated?'开':'关' }}</span><span>授权失效：{{ status.authExpired?'开':'关' }}</span></div>
-   <p>配置由服务端统一管理。最近同步：{{ time(status.syncedAt) }}</p>
+   <p>最近同步：{{ time(status.syncedAt) }}</p>
    <p v-if="status.syncError" class="feishu-warning" role="status">{{ status.syncError }}</p>
    <p>最近结果：{{ status.lastResult||'暂无发送记录' }}<template v-if="status.lastResult"> · {{ time(status.lastAt) }}</template></p>
    <p v-if="status.lastError" class="feishu-warning">{{ status.lastError }}</p>

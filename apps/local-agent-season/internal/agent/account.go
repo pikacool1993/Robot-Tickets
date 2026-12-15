@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"robot/apps/local-agent-season/internal/business"
+	"robot/apps/local-agent-season/internal/netdebug"
 	"robot/apps/local-agent-season/internal/userkey"
 )
 
@@ -23,7 +24,8 @@ func (s *Service) startAccountRestrictionCheckLocked(parent context.Context, id 
 		defer cancel()
 		ctx, stop := context.WithTimeout(check, 25*time.Second)
 		defer stop()
-		status, err := client.CheckAccountRestriction(s.taskNetworkContext(ctx, id), cfg, session, func(ctx context.Context) (userkey.Material, error) {
+		ctx = netdebug.WithBodies(s.taskNetworkContext(ctx, id))
+		status, err := client.CheckAccountRestriction(ctx, cfg, session, func(ctx context.Context) (userkey.Material, error) {
 			ctx, stop := context.WithTimeout(ctx, 15*time.Second)
 			defer stop()
 			return runtime.UserEncryptionKey(ctx, id, binding, business.AppID)

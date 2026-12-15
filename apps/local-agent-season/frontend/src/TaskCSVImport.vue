@@ -82,7 +82,7 @@ onUnmounted(()=>dialog.value?.close())
      </tbody>
     </table>
    </div>
-   <p v-else>请选择飞书导出的 CSV 文件。</p>
+   <p v-else>未选择 CSV 文件</p>
   </section>
   <footer><button type="button" :disabled="busy" @click="close">关闭</button><button type="button" :disabled="busy||!preview?.rows.length" @click="exportCSV">导出回填 CSV</button><button type="button" class="csv-primary" :disabled="busy||!count" @click="create">{{ busy?'处理中…':`创建 ${count} 个任务` }}</button></footer>
  </dialog>
