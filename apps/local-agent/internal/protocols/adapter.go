@@ -61,7 +61,12 @@ type envelope struct {
 	Success bool            `json:"success"`
 	Data    json.RawMessage `json:"data"`
 }
-type callError struct{ status, code int }
+type callError struct {
+	callback     bool
+	status, code int
+	noRetry      bool
+	upstream     int
+}
 type networkError struct{}
 
 func (*networkError) Error() string { return "协议服务暂时无法连接" }
@@ -77,13 +82,18 @@ func (a *adapter) call(ctx context.Context, method, path string, body any, out a
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.base+path, &buf)
+	requestPath := path
+	if a.kind == "yyb" && path != "/health" {
+		requestPath = "/robot" + path
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.base+requestPath, &buf)
 	if err != nil {
 		return errors.New("协议请求参数无效")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	started := time.Now()
+	netdebug.Body(ctx, a.kind, method, requestPath, "请求体", 0, buf.Bytes())
 	res, err := a.client.Do(req)
 	if err != nil {
 		netdebug.Response(ctx, a.kind, method, path, 0, nil, started, err)
@@ -92,6 +102,7 @@ func (a *adapter) call(ctx context.Context, method, path string, body any, out a
 	defer res.Body.Close()
 	raw, readErr := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
 	netdebug.Response(ctx, a.kind, method, path, res.StatusCode, raw, started, readErr)
+	netdebug.Body(ctx, a.kind, method, requestPath, "响应体", res.StatusCode, raw)
 	if readErr != nil || len(raw) > 8<<20 {
 		return errors.New("协议响应读取失败或过大")
 	}
@@ -107,7 +118,13 @@ func (a *adapter) call(ctx context.Context, method, path string, body any, out a
 		}
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 || !success {
-		return &callError{res.StatusCode, e.Code}
+		var info struct {
+			Stage     string `json:"stage"`
+			Retryable *bool  `json:"retryable"`
+			Upstream  int    `json:"upstream_http_status"`
+		}
+		_ = json.Unmarshal(e.Data, &info)
+		return &callError{callback: info.Stage == "appstore_oauth_callback", status: res.StatusCode, code: e.Code, noRetry: info.Retryable != nil && !*info.Retryable, upstream: info.Upstream}
 	}
 	if out != nil {
 		if err = json.Unmarshal(e.Data, out); err != nil {
@@ -122,7 +139,7 @@ func localClient(timeout time.Duration) *http.Client {
 
 func adapt(a *adapter) Protocol {
 	if a.kind == "yyb" {
-		return &yybAdapter{a}
+		return &yybAdapter{adapter: a}
 	}
 	return &wechatAdapter{a}
 }

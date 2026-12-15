@@ -29,6 +29,7 @@ var ErrRestartRequired = errors.New("代理配置发生变化，需要确认重�
 type runtimeRecord struct {
 	Port, PID    int
 	Token, Proxy string
+	Version      string
 	Created      uint64
 }
 type Binding struct {
@@ -57,6 +58,7 @@ type Status struct {
 	Retries  int     `json:"retries"`
 	Message  string  `json:"message"`
 	Affected []int64 `json:"affected"`
+	Version  string  `json:"version"`
 }
 type persisted struct {
 	Runtime  map[string]runtimeRecord
@@ -184,10 +186,23 @@ func (m *Manager) identity(ctx context.Context, k string) bool {
 		return false
 	}
 	var d struct {
-		Instance, Service string
-		PID               int
+		Instance, Service, Version string
+		PID                        int
 	}
-	return res.StatusCode == 200 && json.Unmarshal(raw, &d) == nil && d.Instance == m.instance && d.Service == k && d.PID > 0 && func() bool { m.mu.Lock(); defer m.mu.Unlock(); return d.PID == m.doc.Runtime[k].PID }()
+	if res.StatusCode != 200 || json.Unmarshal(raw, &d) != nil || d.Instance != m.instance || d.Service != k || d.PID <= 0 {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	record := m.doc.Runtime[k]
+	if d.PID != record.PID || a.token != record.Token {
+		return false
+	}
+	if k == "yyb" {
+		record.Version = d.Version
+		m.doc.Runtime[k] = record
+	}
+	return true
 }
 func (m *Manager) Status(k string) Status {
 	m.mu.Lock()
@@ -214,7 +229,11 @@ func (m *Manager) Status(k string) Status {
 	if k == "yyb" {
 		port = 8088
 	}
-	return Status{k, state, fmt.Sprintf("127.0.0.1:%d", port), p, m.retries[k], m.messages[k], ids}
+	version := ""
+	if k == "yyb" && r.Version != "" && state == "running" {
+		version = "YYB-Go-Enhanced v" + r.Version
+	}
+	return Status{Kind: k, State: state, Address: fmt.Sprintf("127.0.0.1:%d", port), Proxy: p, Retries: m.retries[k], Message: m.messages[k], Affected: ids, Version: version}
 }
 func (m *Manager) Ensure(ctx context.Context, k, proxy string, confirmed bool) error {
 	if !validKind(k) {

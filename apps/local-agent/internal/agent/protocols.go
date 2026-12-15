@@ -5,6 +5,7 @@ import (
 	"errors"
 	"robot/apps/local-agent/internal/protocols"
 	"robot/apps/local-agent/internal/userkey"
+	"robot/packages/proxyconfig"
 	"time"
 )
 
@@ -80,6 +81,9 @@ func (s *Service) ControlProtocol(action string, confirmed bool) error {
 	return err
 }
 func (s *Service) BeginAuthorization(id int64) (protocols.Attempt, error) {
+	return s.BeginAuthorizationWithProxy(id, proxyconfig.ScanOptions{})
+}
+func (s *Service) BeginAuthorizationWithProxy(id int64, options proxyconfig.ScanOptions) (protocols.Attempt, error) {
 	if err := s.claimMaintenance(id); err != nil {
 		return protocols.Attempt{}, err
 	}
@@ -98,7 +102,19 @@ func (s *Service) BeginAuthorization(id int64) (protocols.Attempt, error) {
 	}
 	for _, t := range s.tasks.Snapshot().Tasks {
 		if t.ID == id {
-			attempt, err := s.protocols.Begin(id, s.state.AuthProtocol)
+			var attempt protocols.Attempt
+			var err error
+			if options.ProfileID != nil || options.Mode != "" {
+				provider, ok := s.protocols.(interface {
+					BeginWithProxy(int64, string, proxyconfig.ScanOptions) (protocols.Attempt, error)
+				})
+				if !ok || s.state.AuthProtocol != "yyb" {
+					return attempt, errors.New("当前协议不支持扫码代理")
+				}
+				attempt, err = provider.BeginWithProxy(id, s.state.AuthProtocol, options)
+			} else {
+				attempt, err = s.protocols.Begin(id, s.state.AuthProtocol)
+			}
 			if err == nil {
 				if b := s.businessRuns[id]; b != nil {
 					b.refresh.authorizationPending = true

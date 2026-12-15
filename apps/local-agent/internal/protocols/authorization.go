@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"robot/packages/proxyconfig"
 	"time"
 )
 
@@ -25,6 +26,9 @@ func (m *Manager) Bindings() map[int64]Binding {
 	return out
 }
 func (m *Manager) Begin(taskID int64, k string) (Attempt, error) {
+	return m.BeginWithProxy(taskID, k, proxyconfig.ScanOptions{})
+}
+func (m *Manager) BeginWithProxy(taskID int64, k string, options proxyconfig.ScanOptions) (Attempt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active != k || m.workCtx == nil {
@@ -49,7 +53,7 @@ func (m *Manager) Begin(taskID int64, k string) (Attempt, error) {
 	m.taskLog(taskID, "info", "开始扫码授权")
 	out := *a
 	m.wg.Add(1)
-	go m.authorize(ctx, a)
+	go m.authorize(ctx, a, options)
 	return out, nil
 }
 func (m *Manager) Attempt(taskID int64) Attempt {
@@ -73,16 +77,23 @@ func (m *Manager) updateAttempt(a *Attempt, status, message string) bool {
 		if status == "failed" {
 			level = "error"
 		}
-		m.taskLog(a.TaskID, level, map[string]string{"expired": "二维码已过期", "cancelled": "扫码已取消", "failed": "扫码授权失败，请重试", "timeout": "扫码授权超时"}[status])
+		if status == "failed" && a.Protocol == "yyb" && message != "" {
+			m.taskLog(a.TaskID, level, message)
+		} else {
+			m.taskLog(a.TaskID, level, map[string]string{"expired": "二维码已过期", "cancelled": "扫码已取消", "failed": "扫码授权失败，请重试", "timeout": "扫码授权超时"}[status])
+		}
 		a.Image = ""
 	}
 	return true
 }
-func (m *Manager) authorize(ctx context.Context, a *Attempt) {
+func (m *Manager) authorize(ctx context.Context, a *Attempt, options proxyconfig.ScanOptions) {
 	defer m.wg.Done()
 	defer a.cancel()
 	// Every task owns an interface and an explicit account reference; adapters hold no current-account state.
 	var protocol Protocol = adapt(m.client(a.Protocol))
+	if yyb, ok := protocol.(*yybAdapter); ok {
+		yyb.scanOptions = options
+	}
 	s, e := protocol.Begin(ctx)
 	if e != nil {
 		status := "failed"
@@ -129,7 +140,19 @@ func (m *Manager) authorize(ctx context.Context, a *Attempt) {
 			if ctx.Err() != nil {
 				continue
 			}
-			m.updateAttempt(a, "pending", "暂时无法检查扫码状态，正在重试")
+			if a.Protocol == "yyb" {
+				if s.Status == "authorized" {
+					m.updateAttempt(a, "authorized", "微信已确认，正在保存账号（"+e.Error()+"）")
+					continue
+				}
+				if s.Status == "failed" {
+					m.updateAttempt(a, "failed", e.Error())
+					return
+				}
+				m.updateAttempt(a, "pending", "YYB 查询扫码状态失败，正在重试（"+e.Error()+"）")
+			} else {
+				m.updateAttempt(a, "pending", "暂时无法检查扫码状态，正在重试")
+			}
 			continue
 		}
 		if s.Avatar != "" {
@@ -215,12 +238,14 @@ func (m *Manager) checkAccounts(ctx context.Context, k string) {
 				}
 				label := "微信账号心跳"
 				if k == "yyb" {
-					label = "YYB 账号保活检查"
+					label = "YYB 账号状态检查"
 				}
 				level, text := "warning", label+"异常：暂时无法确认账号状态，下轮重试"
 				switch state {
 				case "alive":
 					level, text = "success", label+"成功：账号在线"
+				case "missing":
+					level, text = "error", "协议账号不存在，可能已在后台删除，请重新绑定"
 				case "expired":
 					level, text = "error", label+"失败：账号已失效，请重新扫码"
 				}

@@ -2,12 +2,21 @@ package protocols
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 )
 
-type yybAdapter struct{ *adapter }
+type yybAdapter struct {
+	*adapter
+	scanOptions any
+	confirming  string
+	retries     int
+}
 
 var _ Protocol = (*yybAdapter)(nil)
 var _ HealthChecker = (*yybAdapter)(nil)
@@ -34,7 +43,9 @@ func (a *yybAdapter) SyncAccount(ctx context.Context, acc Account) (json.RawMess
 }
 
 func (a *yybAdapter) AvatarURL(acc Account) string {
-	return a.base + "/accounts/avatar?ref=" + url.QueryEscape(acc.Ref)
+	mac := hmac.New(sha256.New, []byte(a.token))
+	mac.Write([]byte("avatar:" + acc.Ref))
+	return a.base + "/robot/avatar?ref=" + url.QueryEscape(acc.Ref) + "&signature=" + hex.EncodeToString(mac.Sum(nil))
 }
 
 func (a *yybAdapter) Begin(ctx context.Context) (Scan, error) {
@@ -42,19 +53,27 @@ func (a *yybAdapter) Begin(ctx context.Context) (Scan, error) {
 		ID    string `json:"session_id"`
 		Image string `json:"image_base64"`
 	}
-	err := a.call(ctx, "POST", "/qr?as_base64=true", struct{}{}, &d)
+	err := a.call(ctx, "POST", "/qr?as_base64=true", a.scanOptions, &d)
 	return Scan{ID: d.ID, Image: d.Image, Status: "pending"}, err
 }
 
 func (a *yybAdapter) Poll(ctx context.Context, id string) (Scan, error) {
 	s := Scan{ID: id, Status: "pending"}
 	var d struct{ Status string }
-	err := a.call(ctx, "GET", "/qr/"+url.PathEscape(id)+"/poll", nil, &d)
+	var err error
+	if a.confirming == id && id != "" {
+		d.Status = "authorized"
+	} else {
+		err = a.call(ctx, "GET", "/qr/"+url.PathEscape(id)+"/poll", nil, &d)
+	}
 	if err != nil {
 		var ce *callError
 		if errors.As(err, &ce) && ce.status == 404 {
 			s.Status = "expired"
 			return s, nil
+		}
+		if ce != nil && (ce.noRetry || ce.status >= 400 && ce.status < 500 && ce.status != 429) {
+			return failedYYBScan(s, "查询扫码状态", err)
 		}
 		return s, err
 	}
@@ -69,10 +88,17 @@ func (a *yybAdapter) Poll(ctx context.Context, id string) (Scan, error) {
 		}
 		err = a.call(ctx, "POST", "/qr/"+url.PathEscape(id)+"/confirm", struct{}{}, &acc)
 		if err != nil {
-			return s, err
+			var ce *callError
+			if errors.As(err, &ce) && !ce.noRetry && (ce.status == 409 || ce.status == 502) && a.retries < 11 {
+				a.confirming = id
+				a.retries++
+				s.Status = "authorized"
+				return s, err
+			}
+			return failedYYBScan(s, "保存账号", err)
 		}
 		if acc.OpenID == "" {
-			return s, errors.New("YYB 确认响应缺少 openid")
+			return failedYYBScan(s, "保存账号", errors.New("确认响应缺少账号标识"))
 		}
 		s.Account = &Account{Ref: acc.OpenID, Nickname: acc.Nickname}
 		s.Status = "confirmed"
@@ -82,10 +108,10 @@ func (a *yybAdapter) Poll(ctx context.Context, id string) (Scan, error) {
 
 func (a *yybAdapter) Maintain(ctx context.Context, acc Account) (string, error) {
 	var d struct{ Status string }
-	err := a.call(ctx, "POST", "/accounts/refresh", map[string]string{"ref": acc.Ref}, &d)
+	err := a.call(ctx, "GET", "/account?ref="+url.QueryEscape(acc.Ref), nil, &d)
 	var ce *callError
 	if errors.As(err, &ce) && ce.status == 404 {
-		return "expired", nil
+		return "missing", nil
 	}
 	if err != nil {
 		return "unknown", err
@@ -106,4 +132,17 @@ func (a *yybAdapter) Logout(ctx context.Context, acc Account) error {
 		return nil
 	}
 	return err
+}
+
+// Keep response bodies, callback URLs and account identifiers out of UI and logs.
+func failedYYBScan(s Scan, stage string, err error) (Scan, error) {
+	s.Status = "failed"
+	var ce *callError
+	if errors.As(err, &ce) && ce.callback && ce.status == 422 && ce.upstream == 403 {
+		return s, errors.New("应用宝授权回调被上游拒绝（HTTP 403，YYB 422）。本次授权未完成，已停止重试。")
+	}
+	if errors.As(err, &ce) && ce.upstream >= 400 && ce.upstream <= 599 {
+		return s, fmt.Errorf("YYB %s失败（HTTP %d，上游 HTTP %d），已停止重试", stage, ce.status, ce.upstream)
+	}
+	return s, fmt.Errorf("YYB %s失败，%w", stage, err)
 }

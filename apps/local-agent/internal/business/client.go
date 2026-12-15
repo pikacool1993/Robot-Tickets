@@ -175,6 +175,7 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		started := time.Now()
+		netdebug.Body(ctx, "N1", "POST", path, "请求体", 0, data)
 		res, err := c.http.Do(req)
 		if err != nil {
 			netdebug.Response(ctx, "N1", "POST", path, 0, nil, started, err)
@@ -183,6 +184,7 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 		defer res.Body.Close()
 		raw, err := io.ReadAll(io.LimitReader(res.Body, 2<<20+1))
 		netdebug.Response(ctx, "N1", "POST", path, res.StatusCode, raw, started, err)
+		netdebug.Body(ctx, "N1", "POST", path, "响应体", res.StatusCode, raw)
 		if err != nil {
 			return err
 		}
@@ -205,7 +207,11 @@ func (c *Client) call(ctx context.Context, cfg Config, path, token string, body 
 		if result.Code != expected {
 			return &APIError{HTTP: res.StatusCode, Code: result.Code}
 		}
-		if json.Unmarshal(raw, out) != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			var field *json.UnmarshalTypeError
+			if errors.As(err, &field) {
+				return fmt.Errorf("业务响应字段无效（字段 %s，返回类型 %s，预期 %s）", field.Field, field.Value, field.Type.String())
+			}
 			return errors.New("业务响应字段无效")
 		}
 		return nil

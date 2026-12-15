@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"robot/apps/local-agent/internal/store"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,11 +23,11 @@ func TestYYBAuthorizationRequiresConfirm(t *testing.T) {
 		}
 		var d any
 		switch r.URL.Path {
-		case "/qr":
+		case "/robot/qr":
 			d = map[string]string{"session_id": "session", "image_base64": "data:image/png;base64,dGVzdA=="}
-		case "/qr/session/poll":
+		case "/robot/qr/session/poll":
 			d = map[string]string{"status": "authorized"}
-		case "/qr/session/confirm":
+		case "/robot/qr/session/confirm":
 			confirmed = true
 			d = map[string]any{"id": 42, "openid": "openid-42", "nickname": "昵称"}
 		default:
@@ -58,7 +59,7 @@ func TestProtocolSpecificClientCapabilities(t *testing.T) {
 			response = map[string]any{"Code": 0, "Success": true}
 		case "/health":
 			response = map[string]any{"code": 0, "data": map[string]any{"ok": true}}
-		case "/accounts/resync":
+		case "/robot/accounts/resync":
 			response = map[string]any{"code": 0, "data": map[string]any{"openid": "openid-42", "nickname": "更新昵称"}}
 		default:
 			t.Errorf("unexpected endpoint: %s", r.URL.Path)
@@ -100,7 +101,7 @@ func TestProtocolSpecificClientCapabilities(t *testing.T) {
 		t.Fatalf("sync account: %v", err)
 	}
 	avatar, ok := y.(AvatarURLProvider)
-	if !ok || avatar.AvatarURL(acc) != srv.URL+"/accounts/avatar?ref=openid-42" {
+	if !ok || !strings.HasPrefix(avatar.AvatarURL(acc), srv.URL+"/robot/avatar?ref=openid-42&signature=") {
 		t.Fatal("YYB avatar URL does not match the protocol client endpoint")
 	}
 	want := []string{
@@ -108,7 +109,7 @@ func TestProtocolSpecificClientCapabilities(t *testing.T) {
 		"POST /api/Login/AutoHeartBeat?wxid=openid-42",
 		"POST /api/Login/CloseAutoHeartBeat?wxid=openid-42",
 		"GET /health",
-		"POST /accounts/resync",
+		"POST /robot/accounts/resync",
 	}
 	if len(calls) != len(want) {
 		t.Fatalf("unexpected protocol calls: %#v", calls)
@@ -223,7 +224,7 @@ func TestMaintenanceLogsTransitionsForEachBoundTask(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/accounts/refresh" {
+		if r.URL.Path != "/robot/account" {
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
 		}
 		json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"status": state}})
@@ -296,7 +297,7 @@ func TestMiniProgramCodeUsesBoundAccount(t *testing.T) {
 					}
 					json.NewEncoder(w).Encode(map[string]any{"Success": true, "Code": 0, "Data": map[string]any{"BaseResponse": map[string]int{"ret": 0}, "code": "temporary"}})
 				} else {
-					if r.URL.Path != "/wxapp/getCode" || body["ref"] != "account-ref" || body["app_id"] != "test-app" {
+					if r.URL.Path != "/robot/wxapp/getCode" || body["ref"] != "account-ref" || body["app_id"] != "test-app" {
 						t.Error("wrong YYB request")
 					}
 					json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"result": map[string]string{"code": "temporary", "errMsg": "login:ok"}}})
@@ -381,5 +382,61 @@ func TestResumePausedTask(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestYYBMissingAccountIsDistinctFromExpired(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/robot/account" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.WriteHeader(404)
+		json.NewEncoder(w).Encode(map[string]any{"code": 404})
+	}))
+	defer srv.Close()
+	p := adapt(&adapter{kind: "yyb", base: srv.URL, client: localClient(time.Second)})
+	status, err := p.Maintain(context.Background(), Account{Ref: "deleted"})
+	if err != nil || status != "missing" {
+		t.Fatalf("status %s error %v", status, err)
+	}
+}
+func TestYYBScanErrorHandling(t *testing.T) {
+	for _, reject := range []bool{true, false} {
+		polls, confirms := 0, 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/poll") {
+				polls++
+				w.Write([]byte(`{"code":0,"data":{"status":"authorized"}}`))
+				return
+			}
+			confirms++
+			if reject {
+				w.WriteHeader(422)
+				w.Write([]byte(`{"code":422,"msg":"sensitive","data":{"stage":"appstore_oauth_callback","retryable":false,"upstream_http_status":403}}`))
+				return
+			}
+			if confirms == 1 {
+				w.WriteHeader(409)
+				w.Write([]byte(`{"code":409}`))
+				return
+			}
+			w.Write([]byte(`{"code":0,"data":{"openid":"test"}}`))
+		}))
+		defer srv.Close()
+		a := adapt(&adapter{kind: "yyb", base: srv.URL, client: localClient(time.Second)})
+		s, e := a.Poll(context.Background(), "test")
+		if reject {
+			if e == nil || s.Status != "failed" || !strings.Contains(e.Error(), "授权回调") || !strings.Contains(e.Error(), "403") || strings.Contains(e.Error(), "sensitive") {
+				t.Fatalf("rejection: %v %v", s, e)
+			}
+			continue
+		}
+		if e == nil || s.Status != "authorized" {
+			t.Fatalf("transient: %v %v", s, e)
+		}
+		s, e = a.Poll(context.Background(), "test")
+		if e != nil || s.Status != "confirmed" || polls != 1 || confirms != 2 {
+			t.Fatalf("unexpected retry: %v %v %d %d", s, e, polls, confirms)
+		}
 	}
 }

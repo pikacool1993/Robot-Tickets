@@ -1,0 +1,17 @@
+.git
+.env
+data
+backups
+.deploy-backups
+.codex-tmp
+artifacts
+releases
+compose.yaml
+resource/db
+resource/avatars
+resource/qr
+nginx.htpasswd
+*.db
+*.sqlite
+*.sqlite3
+*.log

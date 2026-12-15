@@ -14,11 +14,11 @@ onMounted(()=>{void load().catch(e=>error.value=String(e));timer=setInterval(()=
 onUnmounted(()=>clearInterval(timer))
 </script>
 <template>
-<section class="ip-page"><header><h1>IP 池</h1><div class="ip-tabs"><button v-for="k in (['N1','N5'] as const)" :key="k" :aria-pressed="kind===k" :disabled="busy||testing.length>0" @click="kind=k;editID='';notices=[]">{{ k }}</button></div></header>
+<section class="ip-page"><header><h1>业务 IP 池</h1><div class="ip-tabs"><button v-for="k in (['N1','N5'] as const)" :key="k" :aria-pressed="kind===k" :disabled="busy||testing.length>0" @click="kind=k;editID='';notices=[]">{{ k }}</button></div></header>
 <p v-if="error" role="alert">{{ error }}</p>
 <template v-if="view"><div class="ip-settings">
-<label><input type="checkbox" v-model="view.pools[kind].direct" :disabled="busy" @change="save"/>全部任务使用本机直连</label>
-<label><input type="checkbox" v-model="view.pools[kind].includeDirect" :disabled="busy" @change="save"/>本机直连参与分配</label>
+<label><input type="checkbox" v-model="view.pools[kind].direct" :disabled="busy" @change="save"/>全部任务直连</label>
+<label><input type="checkbox" v-model="view.pools[kind].includeDirect" :disabled="busy" @change="save"/>直连参与分配</label>
 <label>连续{{ kind==='N1'?'网络失败':'超时' }}<input type="number" v-model.number="view.pools[kind].threshold" min="1" max="100" :disabled="busy" @change="save"/>次切换</label>
 <label>冷却<input type="number" v-model.number="view.pools[kind].cooldownSec" min="1" max="86400" :disabled="busy" @change="save"/>秒</label>
 </div>
@@ -27,7 +27,7 @@ onUnmounted(()=>clearInterval(timer))
 <form v-if="editID" class="ip-edit" @submit.prevent="run(async()=>{await backend().UpdateIPPoolEntry(kind,editID,'edit',[edit.ip,edit.port,edit.user,edit.password,edit.expires].join('|'));editID=''})">
 <label>IP<input v-model="edit.ip" required/></label><label>端口<input type="number" v-model.number="edit.port" required/></label><label>用户名<input v-model="edit.user"/></label><label>密码<input type="password" v-model="edit.password" placeholder="留空保留原密码" autocomplete="new-password"/></label><label>到期日期<input type="date" v-model="edit.expires" required/></label><button :disabled="busy">保存</button><button type="button" @click="editID=''">取消</button></form>
 <div class="ip-list-head"><span>{{ view.pools[kind].entries.length }} 个代理</span><button :disabled="!!testing.length||!view.pools[kind].entries.length" @click="test(view.pools[kind].entries.map(e=>e.id))">{{ testing.length?'测试中…':'测试全部' }}</button></div>
-<div class="ip-table-wrap"><table><thead><tr><th>代理</th><th>用户名</th><th>到期日期</th><th>状态</th><th>绑定任务</th><th title="绑定该代理的任务中最高连续失败次数">连续失败</th><th>连通测试</th><th>操作</th></tr></thead><tbody><tr v-for="e in view.pools[kind].entries" :key="e.id"><td>{{ e.id }}</td><td>{{ e.user||'—' }}</td><td>{{ e.expires }}</td><td>{{ e.status }}</td><td>{{ e.bound }}</td><td>{{ failures(e.id) }}</td><td><template v-if="testing.includes(e.id)">测试中…</template><template v-else>{{ e.testResult||'未测试' }}<small v-if="e.testedAt">{{ e.testMS }} ms · {{ new Date(e.testedAt).toLocaleString() }}</small></template></td><td class="ip-actions"><button :disabled="testing.includes(e.id)" @click="test([e.id])">测试</button><button :disabled="busy" @click="openEdit(e)">编辑</button><button :disabled="busy" @click="run(()=>backend().UpdateIPPoolEntry(kind,e.id,'toggle',''))">{{ e.enabled?'停用':'启用' }}</button><button :disabled="busy" @click="run(()=>backend().UpdateIPPoolEntry(kind,e.id,'delete',''))">删除</button></td></tr></tbody></table></div>
+<div class="ip-table-wrap"><table><thead><tr><th>代理</th><th>用户名</th><th>到期日期</th><th>状态</th><th>绑定任务</th><th title="绑定该代理的任务中最高连续失败次数">连续失败</th><th>连通测试</th><th>操作</th></tr></thead><tbody><tr v-if="!view.pools[kind].entries.length"><td colspan="8" class="empty">暂无代理</td></tr><tr v-for="e in view.pools[kind].entries" :key="e.id"><td>{{ e.id }}</td><td>{{ e.user||'—' }}</td><td>{{ e.expires }}</td><td>{{ e.status }}</td><td>{{ e.bound }}</td><td>{{ failures(e.id) }}</td><td><template v-if="testing.includes(e.id)">测试中…</template><template v-else>{{ e.testResult||'未测试' }}<small v-if="e.testedAt">{{ e.testMS }} ms · {{ new Date(e.testedAt).toLocaleString() }}</small></template></td><td class="ip-actions"><button :disabled="testing.includes(e.id)" @click="test([e.id])">测试</button><button :disabled="busy" @click="openEdit(e)">编辑</button><button :disabled="busy" @click="run(()=>backend().UpdateIPPoolEntry(kind,e.id,'toggle',''))">{{ e.enabled?'停用':'启用' }}</button><button :disabled="busy" @click="run(()=>backend().UpdateIPPoolEntry(kind,e.id,'delete',''))">删除</button></td></tr></tbody></table></div>
 </template></section>
 </template>
 <style scoped>

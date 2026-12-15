@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"robot/apps/local-agent/internal/business"
+	"robot/apps/local-agent/internal/netdebug"
 	"robot/apps/local-agent/internal/userkey"
 	"time"
 )
@@ -24,7 +25,8 @@ func (s *Service) startAccountRestrictionCheckLocked(id int64, r *businessRun, c
 		defer cancel()
 		ctx, stop := context.WithTimeout(check, 25*time.Second)
 		defer stop()
-		status, err := client.CheckAccountRestriction(s.taskNetworkContext(ctx, id), cfg, session, func(ctx context.Context) (userkey.Material, error) {
+		ctx = netdebug.WithBodies(s.taskNetworkContext(ctx, id))
+		status, err := client.CheckAccountRestriction(ctx, cfg, session, func(ctx context.Context) (userkey.Material, error) {
 			return cache.Get(ctx, func(ctx context.Context) (userkey.Material, error) {
 				ctx, stop := context.WithTimeout(ctx, 15*time.Second)
 				defer stop()

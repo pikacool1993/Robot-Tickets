@@ -172,7 +172,7 @@ onUnmounted(() => { alive = false; clearInterval(poll); clearInterval(tick); dia
                 <span class="settings-unit">秒</span>
               </div>
             </div>
-            <p class="settings-help">下单偏移仅影响新启动的任务。</p>
+            <p class="settings-help">下次启动任务时生效。</p>
             <h3 class="settings-section-title">定时刷新</h3>
             <div class="settings-row">
               <span class="settings-row-label">自动刷新</span>
@@ -182,7 +182,7 @@ onUnmounted(() => { alive = false; clearInterval(poll); clearInterval(tick); dia
               <label for="auto-refresh-minutes" class="settings-row-label">刷新间隔</label>
               <div class="settings-range settings-range-single"><input id="auto-refresh-minutes" v-model.number="refreshDraft.intervalMinutes" type="number" min="1" max="1440" step="1" required /><span class="settings-unit">分钟</span></div>
             </div>
-            <p id="auto-refresh-help" class="settings-help">刷新会重新登录并更新观演人。开售前 30 秒起避让首次提交，已命中方案和在途订单优先。</p>
+            <p id="auto-refresh-help" class="settings-help">重新登录并更新观演人，开售前 30 秒起优先下单。</p>
             <template v-if="view?.debugMode">
               <h3 class="simulation-legend">本地模拟验收</h3>
               <label class="simulation-enable"><input v-model="simulationDraft.enabled" type="checkbox"/>启用模拟验收</label>

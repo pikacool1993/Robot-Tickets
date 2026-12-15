@@ -53,7 +53,7 @@ onUnmounted(()=>dialog.value?.close())
 </script>
 <template>
  <dialog ref="dialog" class="csv-dialog" aria-labelledby="csv-title" @cancel.prevent="close">
-  <header><div><h2 id="csv-title">导入客户预定</h2><p>每条记录 1 至 2 位观演人，创建后扫码授权。</p></div><button type="button" aria-label="关闭导入窗口" :disabled="busy" @click="close">×</button></header>
+  <header><div><h2 id="csv-title">导入客户预定</h2><p>每条 1–2 位观演人</p></div><button type="button" aria-label="关闭导入窗口" :disabled="busy" @click="close">×</button></header>
   <section class="csv-content">
    <div class="csv-toolbar">
     <div class="csv-toolbar-actions"><button type="button" :disabled="busy" @click="choose">选择 CSV</button><button type="button" :disabled="busy||!preview?.rows.length" @click="refresh">重新校验</button><label v-if="readyRows.length"><input type="checkbox" :checked="readyRows.every(index=>selected.includes(index))" :disabled="busy" @change="selected=($event.target as HTMLInputElement).checked?[...new Set([...selected,...readyRows])]:selected.filter(index=>!readyRows.includes(index))"/>选择可导入行</label></div>
@@ -63,7 +63,7 @@ onUnmounted(()=>dialog.value?.close())
    <div v-if="preview?.rows.length" class="csv-table-wrap"><table><colgroup><col class="csv-col-select"/><col class="csv-col-record"/><col class="csv-col-names"/><col class="csv-col-seats"/><col class="csv-col-cross"/><col class="csv-col-relax"/><col class="csv-col-result"/></colgroup><thead><tr><th>选择</th><th>记录</th><th>观演人</th><th>座位配置</th><th>跨区</th><th>价格放宽</th><th>结果</th></tr></thead>
     <tbody><tr v-for="row in preview.rows" :key="row.index"><td><label v-if="row.status==='ready'||row.status==='duplicate'"><input type="checkbox" :checked="selected.includes(row.index)" :disabled="busy" :aria-label="`第 ${row.line} 行${row.status==='duplicate'?'确认重复并创建':'导入'}`" @change="toggle(row.index,($event.target as HTMLInputElement).checked,row.status==='duplicate')"/><span v-if="row.status==='duplicate'">仍创建</span></label></td><td>{{ row.line }}</td><td>{{ row.names }}</td><td>{{ row.mode==='tier'?'票类':'区域' }} {{ row.seats||'—' }}</td><td>{{ row.allowCross?'开':'关' }}</td><td>{{ row.relaxSeats?`${row.relaxAfterSec}秒后`:'关' }}</td><td :data-status="row.status"><strong>{{ labels[row.status] }}</strong><span v-if="row.taskId"> #{{ row.taskId }}</span><small v-if="row.message">{{ row.message }}</small><small v-if="row.warning" class="csv-warning">{{ row.warning }}</small></td></tr></tbody>
    </table></div>
-   <p v-else>请选择飞书导出的 CSV 文件。</p>
+   <p v-else>未选择 CSV 文件</p>
   </section>
   <footer><button type="button" :disabled="busy" @click="close">关闭</button><button type="button" :disabled="busy||!preview?.rows.length" @click="exportCSV">导出回填 CSV</button><button type="button" class="csv-primary" :disabled="busy||!count" @click="create">{{ busy?'处理中…':`创建 ${count} 个任务` }}</button></footer>
  </dialog>

@@ -14,9 +14,9 @@ onUnmounted(() => { proxy.value = ''; dialog.value?.close() })
     <header><div><h2 id="proxy-title">{{ protocol === 'yyb' ? 'YYB' : '微信' }}协议代理设置</h2></div><button type="button" :disabled="busy" aria-label="关闭" @click="emit('cancel')">×</button></header>
     <section>
       <label>代理地址<input v-model="proxy" :type="reveal ? 'text' : 'password'" autocomplete="off" :disabled="busy" placeholder="留空时直连"/></label>
-      <div class="proxy-row"><button type="button" :disabled="busy" @click="reveal = !reveal">{{ reveal ? '隐藏地址' : '显示地址' }}</button><button type="button" :disabled="busy" @click="proxy = ''">清空，使用直连</button></div>
-      <p>支持 HTTP（可带认证）和无认证 SOCKS5。</p>
-      <p v-if="restart" class="proxy-warning">当前协议正在运行，代理已改变。继续将重启协议，取消相关请求并暂停关联任务，账号凭据保留。</p>
+      <div class="proxy-row"><button type="button" :disabled="busy" @click="reveal = !reveal">{{ reveal ? '隐藏地址' : '显示地址' }}</button><button type="button" :disabled="busy" @click="proxy = ''">清空并直连</button></div>
+      <p>HTTP（可认证） / SOCKS5（无认证）</p>
+      <p v-if="restart" class="proxy-warning">重启将取消请求、暂停关联任务，保留账号凭据。</p>
       <p v-if="error" role="alert" class="proxy-warning">{{ error }}</p>
     </section>
     <footer><button type="button" :disabled="busy" @click="emit('cancel')">取消</button><button class="proxy-primary" :disabled="busy">{{ busy ? '正在启动协议并登录…' : restart ? '确认重启并登录' : '确认并登录' }}</button></footer>
