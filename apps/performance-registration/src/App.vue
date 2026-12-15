@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import LoadingView from './LoadingView.vue'
+import LoginPage from './LoginPage.vue'
 import RegistrationForm from './RegistrationForm.vue'
 import RegistrationDetail from './RegistrationDetail.vue'
 import ContactActions from './ContactActions.vue'
@@ -9,7 +11,7 @@ import {
   type Registration, type RegistrationDraft, type TicketState,
 } from './registration'
 
-type View = 'home' | 'scene' | 'detail' | 'form' | 'stats'
+type View = 'home' | 'scene' | 'detail' | 'form' | 'stats' | 'quotes'
 interface Scene {
   reference: RegistrationDraft
   orders: Registration[]
@@ -230,6 +232,14 @@ function go(next: View) {
   void nextTick(() => window.scrollTo(0, 0))
 }
 
+function navigateBack() {
+  if (view.value === 'form') go(previous.value)
+  else if (view.value === 'detail') {
+    if (selected.value?.kind === 'intent') showHome('intent')
+    else go('scene')
+  } else if (view.value === 'scene') showHome('formal')
+}
+
 function openScene(reference: RegistrationDraft) {
   scene.value = reference
   selected.value = undefined
@@ -251,11 +261,11 @@ function showHome(tab: RegistrationDraft['kind'] = kind.value) {
   go('home')
 }
 
-function showStats() {
-  if (view.value === 'stats') return
+function showSection(section: 'quotes' | 'stats') {
+  if (view.value === section) return
   scene.value = undefined
   selected.value = undefined
-  go('stats')
+  go(section)
 }
 
 function toDraft(entry: RegistrationDraft): RegistrationDraft {
@@ -330,31 +340,42 @@ function wishes(entry: Registration) {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'with-workspace': access === 'ready', 'with-dock': access === 'ready' && (view === 'home' || view === 'scene' || view === 'stats') }">
+  <LoadingView v-if="access === 'loading' || (access === 'login' && busy)" mode="auth" />
+  <LoginPage v-else-if="access === 'login'" v-model:email="email" v-model:password="password"
+    :busy="busy" :error="error" @submit="signIn" />
+  <div v-else class="app-shell" :class="{ 'with-workspace': access === 'ready', 'with-dock': access === 'ready' && (view === 'home' || view === 'scene' || view === 'quotes' || view === 'stats') }">
     <header class="app-bar">
-      <div class="brand"><img src="/icon.svg" width="28" height="28" alt=""><strong>演出登记</strong></div>
+      <button v-if="access === 'ready' && (view === 'scene' || view === 'detail' || view === 'form')"
+        class="nav-back" type="button" :disabled="busy" @click="navigateBack">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7" /></svg>
+        {{ view === 'scene' ? '演出订单' : '返回' }}
+      </button>
+      <div v-else class="brand"><img src="/icon.svg" width="28" height="28" alt=""><strong>SuperStar</strong></div>
       <span v-if="isDemo" class="muted">本地演示</span>
       <button v-else-if="access === 'ready' || access === 'denied'" type="button" class="text-button"
         :disabled="busy" @click="signOut">退出登录</button>
     </header>
 
     <nav v-if="access === 'ready'" class="workspace-nav" aria-label="桌面主导航">
-      <button type="button" :aria-current="view !== 'stats' && kind === 'formal' ? 'page' : undefined"
+      <button type="button" :aria-current="view !== 'stats' && view !== 'quotes' && kind === 'formal' ? 'page' : undefined"
         :disabled="busy || view === 'form'" @click="showHome('formal')">
-        <span class="dock-icon calendar-icon" aria-hidden="true"></span>演出场次
+        <span class="dock-icon calendar-icon" aria-hidden="true"></span>订单
         <span v-if="pendingOrderCount" class="nav-count" :title="`未全部出票 ${pendingOrderCount} 单`">
           <span class="sr-only">未全部出票 </span>{{ pendingOrderCount }}
         </span>
       </button>
-      <button type="button" :aria-current="view !== 'stats' && kind === 'intent' ? 'page' : undefined"
+      <button type="button" :aria-current="view !== 'stats' && view !== 'quotes' && kind === 'intent' ? 'page' : undefined"
         :disabled="busy || view === 'form'" @click="showHome('intent')">
-        <span class="dock-icon person-icon" aria-hidden="true"></span>意向客户
+        <span class="dock-icon person-icon" aria-hidden="true"></span>意向
         <span v-if="pendingIntentCount" class="nav-count" :title="`待转正式登记 ${pendingIntentCount} 笔`">
           <span class="sr-only">待转正式登记 </span>{{ pendingIntentCount }}
         </span>
       </button>
+      <button type="button" :aria-current="view === 'quotes' ? 'page' : undefined" :disabled="busy || view === 'form'" @click="showSection('quotes')">
+        <svg class="dock-icon quote-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h9l8 8a2 2 0 0 1 0 3l-7 7a2 2 0 0 1-3 0l-8-8V4a1 1 0 0 1 1-1Z"/><circle cx="8" cy="8" r="1.6"/></svg>报价
+      </button>
       <button type="button" :aria-current="view === 'stats' ? 'page' : undefined"
-        :disabled="busy || view === 'form'" @click="showStats">
+        :disabled="busy || view === 'form'" @click="showSection('stats')">
         <span class="dock-icon stats-icon" aria-hidden="true"></span>统计
       </button>
     </nav>
@@ -370,20 +391,13 @@ function wishes(entry: Registration) {
       <section v-if="access === 'setup'" class="panel stack">
         <h1>等待配置</h1><p>请先配置 Supabase 项目地址和公开密钥。</p>
       </section>
-      <section v-else-if="access === 'loading'" class="panel"><p role="status">正在验证登录…</p></section>
-      <form v-else-if="access === 'login'" class="panel login stack" @submit.prevent="signIn">
-        <h1>登录演出登记</h1>
-        <label>邮箱<input v-model="email" type="email" autocomplete="username" required></label>
-        <label>密码<input v-model="password" type="password" autocomplete="current-password" required></label>
-        <button type="submit" class="primary" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
-      </form>
       <section v-else-if="access === 'denied'" class="panel stack">
         <h1>暂无登记权限</h1><p>请联系管理员开通账号权限后重新登录。</p>
       </section>
 
       <template v-else-if="view === 'home'">
         <div class="page-heading between">
-          <h1>{{ kind === 'formal' ? '演出场次' : '意向客户' }}</h1>
+          <h1>{{ kind === 'formal' ? '演出订单' : '意向客户' }}</h1>
           <div class="actions">
             <button type="button" class="icon-button" aria-label="刷新登记" :disabled="busy" @click="refresh()">↻</button>
             <button type="button" class="primary desktop-only" :disabled="busy" @click="startForm(kind)">＋ 新增登记</button>
@@ -393,8 +407,8 @@ function wishes(entry: Registration) {
           <span class="search-icon" aria-hidden="true"></span>
           <input v-model="query" type="search" aria-label="搜索登记" placeholder="搜索演出、城市、手机号或微信号">
         </div>
-        <p v-if="busy && !rows.length" class="muted" role="status">正在读取登记…</p>
-        <template v-else-if="kind === 'formal'">
+        <LoadingView v-if="busy" :mode="kind" :compact="!!rows.length" />
+        <template v-if="(!busy || rows.length) && kind === 'formal'">
           <button v-for="group in visibleScenes" :key="JSON.stringify([group.reference.show_name, group.reference.city, group.reference.show_time])" type="button" class="scene-card mobile-only"
             :class="{ 'scene-completed': group.issuedCount === group.orders.length }"
             @click="openScene(group.reference)">
@@ -411,7 +425,7 @@ function wishes(entry: Registration) {
             <span class="arrow" aria-hidden="true">›</span>
           </button>
           <table v-if="visibleScenes.length" class="desktop-table">
-            <caption class="sr-only">演出场次</caption>
+            <caption class="sr-only">演出订单</caption>
             <thead><tr><th scope="col">城市 · 演出</th><th scope="col">场次</th><th scope="col">订单数量</th><th scope="col">待处理</th><th scope="col">成功出单</th></tr></thead>
             <tbody>
               <tr v-for="group in visibleScenes" :key="JSON.stringify([group.reference.show_name, group.reference.city, group.reference.show_time])"
@@ -427,7 +441,7 @@ function wishes(entry: Registration) {
           </table>
           <p v-if="!visibleScenes.length" class="empty">{{ query ? '暂无匹配场次' : '暂无场次，新增正式登记后会自动归组。' }}</p>
         </template>
-        <template v-else>
+        <template v-else-if="!busy || rows.length">
           <button v-for="entry in intents" :key="entry.id" type="button" class="intent-card panel stack mobile-only" @click="openDetail(entry)">
             <span class="between"><strong>{{ entry.city }} · {{ entry.show_name }}</strong><span class="badge">{{ entry.converted_at ? '已转正式登记' : '待开售' }}</span></span>
             <small>{{ formatTime(entry.show_time) }}</small>
@@ -451,13 +465,14 @@ function wishes(entry: Registration) {
         </template>
       </template>
 
+      <div v-else-if="view === 'quotes'" class="page-heading"><h1>客户报价</h1></div>
       <template v-else-if="view === 'stats'">
         <div class="page-heading between">
           <h1>演出统计</h1>
           <button type="button" class="icon-button" aria-label="刷新统计" :disabled="busy" @click="refresh()">↻</button>
         </div>
-        <p v-if="busy && !rows.length" class="muted" role="status">正在读取登记…</p>
-        <dl v-else-if="rows.length || !error" class="stats-grid">
+        <LoadingView v-if="busy" mode="stats" :compact="!!rows.length" />
+        <dl v-if="rows.length || (!busy && !error)" class="stats-grid">
           <div class="panel stat-card">
             <dt>订单数量</dt>
             <dd>{{ stats.orders }} <small>单</small></dd>
@@ -482,7 +497,6 @@ function wishes(entry: Registration) {
       </template>
 
       <template v-else-if="view === 'scene' && scene">
-        <button type="button" class="text-button back" :disabled="busy" @click="showHome('formal')">‹ 场次列表</button>
         <div class="scene-heading between">
           <div class="stack"><h1>{{ scene.show_name }}</h1><p>{{ scene.city }} · {{ formatTime(scene.show_time) }}</p></div>
           <button type="button" class="primary desktop-only" :disabled="busy" @click="startForm('formal')">＋ 新增客户</button>
@@ -537,14 +551,14 @@ function wishes(entry: Registration) {
       </template>
 
       <RegistrationDetail v-else-if="view === 'detail' && selected" :key="selected.id" :entry="selected" :busy="busy"
-        @back="selected.kind === 'intent' ? showHome('intent') : go('scene')" @edit="startForm(selected.kind, selected)"
+        @edit="startForm(selected.kind, selected)"
         @convert="startForm('formal', undefined, selected)" @remove="deleteCandidate = selected"
         @issue="(id, issued) => selected && issue(selected, id, issued)"
         @payment="(paid, refund) => selected && update(selected, { paid_cents: paid, refund_cents: refund }, '已保存收款。')">
       </RegistrationDetail>
 
       <RegistrationForm v-else-if="view === 'form' && draft" :initial="draft" :title="formTitle" :busy="busy"
-        :scenes="sceneChoices" @back="go(previous)" @save="saveForm">
+        :scenes="sceneChoices" @save="saveForm">
       </RegistrationForm>
 
       <section v-if="deleteCandidate" class="panel stack" role="alert">
@@ -555,28 +569,31 @@ function wishes(entry: Registration) {
         </div>
       </section>
     </main>
-    <nav v-if="access === 'ready' && (view === 'home' || view === 'stats')" class="app-dock" aria-label="主导航">
+    <nav v-if="access === 'ready' && (view === 'home' || view === 'quotes' || view === 'stats')" class="app-dock" aria-label="主导航">
       <div class="dock-inner home-dock">
         <button type="button" class="dock-tab" :aria-current="view === 'home' && kind === 'formal' ? 'page' : undefined"
           @click="showHome('formal')">
           <span class="dock-icon calendar-icon" aria-hidden="true">
             <span v-if="pendingOrderCount" class="nav-count">{{ pendingOrderCount }}</span>
           </span>
-          <span>演出场次</span>
+          <span>订单</span>
           <span v-if="pendingOrderCount" class="sr-only">未全部出票 {{ pendingOrderCount }} 单</span>
-        </button>
-        <button type="button" class="dock-add" :disabled="busy" @click="startForm(view === 'stats' ? 'formal' : kind)">
-          <span class="add-icon" aria-hidden="true">+</span><span>新增登记</span>
         </button>
         <button type="button" class="dock-tab" :aria-current="view === 'home' && kind === 'intent' ? 'page' : undefined"
           @click="showHome('intent')">
           <span class="dock-icon person-icon" aria-hidden="true">
             <span v-if="pendingIntentCount" class="nav-count">{{ pendingIntentCount }}</span>
           </span>
-          <span>意向客户</span>
+          <span>意向</span>
           <span v-if="pendingIntentCount" class="sr-only">待转正式登记 {{ pendingIntentCount }} 笔</span>
         </button>
-        <button type="button" class="dock-tab" :aria-current="view === 'stats' ? 'page' : undefined" @click="showStats">
+        <button type="button" class="dock-add" :disabled="busy" @click="startForm(view === 'home' ? kind : 'formal')">
+          <span class="add-icon" aria-hidden="true">+</span><span>新增登记</span>
+        </button>
+        <button type="button" class="dock-tab" :aria-current="view === 'quotes' ? 'page' : undefined" @click="showSection('quotes')">
+          <svg class="dock-icon quote-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h9l8 8a2 2 0 0 1 0 3l-7 7a2 2 0 0 1-3 0l-8-8V4a1 1 0 0 1 1-1Z"/><circle cx="8" cy="8" r="1.6"/></svg><span>报价</span>
+        </button>
+        <button type="button" class="dock-tab" :aria-current="view === 'stats' ? 'page' : undefined" @click="showSection('stats')">
           <span class="dock-icon stats-icon" aria-hidden="true"></span><span>统计</span>
         </button>
       </div>

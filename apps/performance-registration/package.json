@@ -1,6 +1,6 @@
 {
-  "name": "performance-registration",
-  "version": "0.1.0",
+  "name": "superstar",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",

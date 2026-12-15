@@ -1,6 +1,6 @@
-# 演出登记
+# SuperStar
 
-手机优先的内部登记网页。Vue 3、TypeScript 和 Vite 构建前端，Supabase 提供邮箱登录及 PostgreSQL 数据存储。界面以 [UI 定稿](UI-DESIGN.md) 为准。
+面向手机和桌面的演出管理应用，涵盖演出订单、意向客户、报价和统计。Vue 3、TypeScript 和 Vite 构建前端，Supabase 提供邮箱登录及 PostgreSQL 数据存储。界面以 [UI 定稿](UI-DESIGN.md) 为准。
 
 ## 本地预览
 

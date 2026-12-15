@@ -5,7 +5,7 @@ import { amountDue, attendeeNames, formatTime, money, parseCents, ticketState, t
 
 const props = defineProps<{ entry: Registration; busy: boolean }>()
 const emit = defineEmits<{
-  back: []; edit: []; convert: []; remove: [];
+  edit: []; convert: []; remove: [];
   issue: [id: string, issued: boolean]; payment: [paid: number, refund: number];
 }>()
 const visibleDocuments = ref<string[]>([])
@@ -42,7 +42,6 @@ function savePayment() {
 </script>
 
 <template>
-  <button type="button" class="text-button back" :disabled="busy" @click="emit('back')">‹ 返回</button>
   <div class="between">
     <div><h1>{{ entry.kind === 'formal' ? attendeeNames(entry) : '意向登记' }}</h1></div>
     <span v-if="entry.kind === 'formal'" class="badge" :data-status="ticketState(entry)">{{ ticketState(entry) }}</span>

@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
   appId: 'com.performance.registration',
-  appName: '演出登记',
+  appName: 'SuperStar',
   webDir: 'dist',
   plugins: {
     SystemBars: {

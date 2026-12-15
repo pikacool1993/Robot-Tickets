@@ -9,7 +9,7 @@ const props = defineProps<{
   busy: boolean
   scenes: RegistrationDraft[]
 }>()
-const emit = defineEmits<{ save: [draft: RegistrationDraft]; back: [] }>()
+const emit = defineEmits<{ save: [draft: RegistrationDraft] }>()
 
 function attendee(person?: Attendee) {
   return {
@@ -119,7 +119,6 @@ function submit() {
 </script>
 
 <template>
-  <button type="button" class="text-button back" :disabled="busy" @click="emit('back')">‹ 返回</button>
   <h1>{{ title }}</h1>
   <form class="stack registration-form" @submit.prevent="submit">
     <fieldset class="panel form-grid event-fields" :disabled="busy">

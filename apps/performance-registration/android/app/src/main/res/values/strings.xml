@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">演出登记</string>
-    <string name="title_activity_main">演出登记</string>
+    <string name="app_name">SuperStar</string>
+    <string name="title_activity_main">SuperStar</string>
     <string name="package_name">com.performance.registration</string>
     <string name="custom_url_scheme">com.performance.registration</string>
 </resources>
