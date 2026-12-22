@@ -17,6 +17,9 @@ importers:
       '@supabase/supabase-js':
         specifier: ^2
         version: 2.120.0
+      quotation-engine:
+        specifier: link:../../packages/quotation-engine
+        version: link:../../packages/quotation-engine
       vue:
         specifier: ^3.5.13
         version: 3.5.47(typescript@5.9.3)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QuoteWorkspace from './QuoteWorkspace.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import LoadingView from './LoadingView.vue'
 import LoginPage from './LoginPage.vue'
@@ -381,6 +382,7 @@ function wishes(entry: Registration) {
     </nav>
 
     <main class="page stack">
+      <QuoteWorkspace v-if="access === 'ready'" v-show="view==='quotes'" :key="activeUser || 'demo'" :owner="activeUser || 'demo'" />
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div v-if="conflict" class="between">
         <small v-if="view === 'form'">重新加载会放弃当前表单修改。</small>
@@ -465,7 +467,6 @@ function wishes(entry: Registration) {
         </template>
       </template>
 
-      <div v-else-if="view === 'quotes'" class="page-heading"><h1>客户报价</h1></div>
       <template v-else-if="view === 'stats'">
         <div class="page-heading between">
           <h1>演出统计</h1>
