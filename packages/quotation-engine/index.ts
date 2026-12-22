@@ -804,7 +804,7 @@ export function readPack(json: string): Pack {
       pack.engine !== '0.4.1' &&
       pack.engine !== '0.4.0') ||
     typeof pack.release !== 'string' ||
-    !/^\d{1,12}$/.test(pack.release) ||
+    !/^\d{1,20}$/.test(pack.release) ||
     !Array.isArray(pack.rules) ||
     pack.rules.length > 1000
   )

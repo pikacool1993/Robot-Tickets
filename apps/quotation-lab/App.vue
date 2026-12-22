@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted } from 'vue'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import {
   parse,
   inspect,
@@ -12,6 +13,11 @@ import {
   type Sample,
   type Pack,
 } from 'quotation-engine'
+const cloudUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
+const cloudKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as
+  string | undefined
+const supabase: SupabaseClient | null =
+  cloudUrl && cloudKey ? createClient(cloudUrl, cloudKey) : null
 type State = {
   revision: number
   rules: Rule[]
@@ -20,6 +26,75 @@ type State = {
   releases?: Pack[]
 }
 const fileInput = ref<HTMLInputElement>()
+const cloudEmail = ref(''),
+  cloudPassword = ref(''),
+  cloudUser = ref(''),
+  cloudOpen = ref(false),
+  cloudBusy = ref(false)
+
+async function cloudLogin() {
+  if (!supabase)
+    return (error.value = '未配置 Supabase 地址和 Publishable Key。')
+  cloudBusy.value = true
+  error.value = ''
+  try {
+    const { error: e } = await supabase.auth.signInWithPassword({
+      email: cloudEmail.value,
+      password: cloudPassword.value,
+    })
+    if (e) throw e
+    cloudOpen.value = false
+    notice.value = '云端登录成功。'
+  } catch (e) {
+    error.value = '云端登录失败：' + String(e)
+  } finally {
+    cloudBusy.value = false
+  }
+}
+async function cloudLogout() {
+  if (supabase) await supabase.auth.signOut()
+  cloudUser.value = ''
+}
+async function publishCloud() {
+  if (!supabase)
+    return (error.value = '未配置 Supabase 地址和 Publishable Key。')
+  if (!cloudUser.value) return (cloudOpen.value = true)
+  if (!rules.value.length) return (error.value = '当前没有可发布的规则。')
+  cloudBusy.value = true
+  error.value = ''
+  try {
+    const release = String(Date.now())
+    const pack = rulePack(release, rules.value)
+    const { data: old } = await supabase
+      .from('quotation_rule_versions')
+      .select('id')
+      .eq('is_published', true)
+      .maybeSingle()
+    if (old) {
+      const { error: e } = await supabase
+        .from('quotation_rule_versions')
+        .update({ is_published: false })
+        .eq('id', old.id)
+      if (e) throw e
+    }
+    const { error: e } = await supabase
+      .from('quotation_rule_versions')
+      .insert({
+        release,
+        engine_version: pack.engine,
+        rules: pack.rules,
+        note: '由报价研习室发布',
+        is_published: true,
+        supersedes_id: old?.id || null,
+      })
+    if (e) throw e
+    notice.value = `已发布云端规则 R${release}，正式报价 App 下次打开时会提示更新。`
+  } catch (e) {
+    error.value = '云端发布失败：' + String(e)
+  } finally {
+    cloudBusy.value = false
+  }
+}
 function remove(r: Rule) {
   if (confirm('停用此规则？'))
     void commit(
@@ -64,6 +139,14 @@ async function load() {
   }
 }
 load()
+if (supabase) {
+  supabase.auth.getSession().then(({ data }) => {
+    cloudUser.value = data.session?.user.email || ''
+  })
+  supabase.auth.onAuthStateChange(
+    (_e, session) => (cloudUser.value = session?.user.email || ''),
+  )
+}
 function close() {
   line.value = 0
   editing.value = ''
@@ -246,14 +329,36 @@ function restore(pack: Pack) {
     <header>
       <b>✦　报价研习室</b
       ><button @click="manage = true">已有规则 · {{ rules.length }}</button
+      ><span v-if="cloudUser">{{ cloudUser }}</span
+      ><button v-if="cloudUser" @click="cloudLogout">退出云端</button
+      ><button v-else @click="cloudOpen = true">云端登录</button
       ><button
         class="primary"
-        :disabled="!rules.length || active"
+        :disabled="!rules.length || active || cloudBusy"
         @click="download"
       >
-        导出全部规则
+        导出全部规则</button
+      ><button
+        class="primary"
+        :disabled="!rules.length || active || cloudBusy"
+        @click="publishCloud"
+      >
+        发布到云端
       </button>
     </header>
+    <div v-if="cloudOpen" class="overlay">
+      <article>
+        <h2>Supabase 云端登录</h2>
+        <label>邮箱<input v-model="cloudEmail" type="email" /></label
+        ><label>密码<input v-model="cloudPassword" type="password" /></label>
+        <div class="bar">
+          <button @click="cloudOpen = false">取消</button
+          ><button class="primary" :disabled="cloudBusy" @click="cloudLogin">
+            登录
+          </button>
+        </div>
+      </article>
+    </div>
     <main>
       <p role="alert" v-if="error" class="alert">{{ error }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
@@ -377,8 +482,8 @@ function restore(pack: Pack) {
           </div>
           <p v-if="error" class="alert">{{ error }}</p>
           <div v-for="r in rules" class="bar row">
-            <span>{{ describeRule(r) }}</span
-            ><button @click="edit(0, r)">编辑</button
+            <span>{{ describeRule(r) }}</span><button @click="edit(0, r)">
+              编辑</button
             ><button @click="remove(r)">停用</button>
           </div>
           <details>

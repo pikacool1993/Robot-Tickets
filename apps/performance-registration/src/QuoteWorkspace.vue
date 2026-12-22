@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   inspect,
   readPack,
@@ -11,8 +11,10 @@ import {
   type Row,
   type Position,
 } from 'quotation-engine'
+import { supabase, isDemo } from './store'
 const props = defineProps<{ owner: string }>()
 const storage = 'quotation:' + props.owner
+let cloudRuleRelease = ''
 const pack = ref<Pack>(),
   file = ref<HTMLInputElement>(),
   message = ref(''),
@@ -39,10 +41,12 @@ type Snapshot = {
   at: string
 }
 const history = ref<Snapshot[]>([])
+const cloudStatus = ref('')
 try {
   const json = localStorage.getItem(storage)
   if (json) pack.value = readPack(json)
   history.value = JSON.parse(localStorage.getItem(storage + ':history') || '[]')
+  void syncCloudRules()
 } catch {
   problem.value = '本机数据读取失败，请重新导入规则包。'
 }
@@ -69,6 +73,38 @@ async function install(e: Event) {
     message.value = '规则已保存，下次解析生效。'
   } catch (e) {
     problem.value = String(e)
+  }
+}
+
+async function syncCloudRules() {
+  if (isDemo || !supabase) return
+  try {
+    const { data, error } = await supabase
+      .from('quotation_rule_versions')
+      .select('release,engine_version,rules')
+      .eq('is_published', true)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return
+    const next = readPack(
+      JSON.stringify({
+        format: 'quotation-rules/1',
+        release: data.release,
+        engine: data.engine_version,
+        rules: data.rules,
+      }),
+    )
+    cloudRuleRelease = next.release
+    const local = pack.value
+    if (!local || local.release !== next.release) {
+      if (confirm(`发现云端报价规则 R${next.release}，是否更新本机规则？`)) {
+        localStorage.setItem(storage, JSON.stringify(next))
+        pack.value = next
+        cloudStatus.value = `已同步云端规则 R${next.release}`
+      } else cloudStatus.value = `发现云端规则 R${next.release}，尚未更新`
+    } else cloudStatus.value = `已使用云端规则 R${next.release}`
+  } catch {
+    cloudStatus.value = '云端规则暂时无法读取，继续使用本机规则'
   }
 }
 function resetPack() {
@@ -110,6 +146,9 @@ const picked = computed(() =>
 )
 function select(on: boolean) {
   for (const x of visible.value) x.selected = !!x.price.length && on
+}
+function invertSelection() {
+  for (const x of visible.value) if (x.price.length) x.selected = !x.selected
 }
 function clear() {
   source.value =
@@ -304,18 +343,37 @@ function persist(next: Snapshot[]) {
     problem.value = '本机保存失败，请检查剩余空间。'
   }
 }
+async function saveCloud(snapshot: Snapshot) {
+  if (isDemo || !supabase) return
+  try {
+    await supabase.from('quotation_history').insert({
+      parser_engine_version: revision.value || '0.4.4',
+      rule_release: pack.value?.release || cloudRuleRelease || null,
+      source_text: snapshot.source,
+      customer_text: '',
+      pricing: {},
+      rows: snapshot.items,
+    })
+  } catch {
+    cloudStatus.value = '本机历史已保存，云端历史同步失败'
+  }
+}
 function save() {
+  const snapshot = {
+    source: original.value,
+    items: items.value,
+    positions: positions.value,
+    excludedLines: excludedLines.value,
+    revision: revision.value,
+    at: new Date().toLocaleString(),
+  }
+  void saveCloud(snapshot)
   persist(
     JSON.parse(
       JSON.stringify(
         [
           {
-            source: original.value,
-            items: items.value,
-            positions: positions.value,
-            excludedLines: excludedLines.value,
-            revision: revision.value,
-            at: new Date().toLocaleString(),
+            ...snapshot,
           },
           ...history.value,
         ].slice(0, 30),
@@ -336,11 +394,15 @@ function restore(s: Snapshot) {
 </script>
 <template>
   <section class="stack quote">
-    <div class="between page-heading">
-      <h1>客户报价</h1>
-      <small
-        >{{ currentPack }} · {{ pack?.rules.length || 0 }} 条扩展模板</small
-      >
+    <div class="quote-heading">
+      <div class="quote-title-row">
+        <h1>客户报价</h1>
+        <span class="quote-state">{{ currentPack }}</span>
+      </div>
+      <div class="quote-meta">
+        <span>{{ pack?.rules.length || 0 }} 条扩展模板</span>
+        <span v-if="cloudStatus">{{ cloudStatus }}</span>
+      </div>
     </div>
     <details class="panel">
       <summary>规则包与本机历史 · {{ history.length }}</summary>
@@ -388,12 +450,12 @@ function restore(s: Snapshot) {
     <p v-if="problem" class="error">{{ problem }}</p>
     <small v-else role="status">{{ message }}</small>
     <template v-if="!stale">
-      <div class="panel stack" v-for="issue in issues">
+      <div class="panel stack issue-card" v-for="issue in issues">
         <b>第 {{ issue.line }} 行 · {{ issue.reason }}</b>
         <p>{{ original.split('\n')[issue.line - 1] }}</p>
         <div
           v-if="issue.reason.includes('价格数与日期不符')"
-          class="tools correction-prices"
+          class="correction-prices"
         >
           <label
             v-for="(day, index) in (
@@ -406,7 +468,10 @@ function restore(s: Snapshot) {
               placeholder="价格或无"
             />
           </label>
-          <button class="primary" @click="resolveDateIssue(issue)">
+          <button
+            class="primary correction-save"
+            @click="resolveDateIssue(issue)"
+          >
             保存逐日价格
           </button>
         </div>
@@ -417,7 +482,7 @@ function restore(s: Snapshot) {
           已核对，保留原文</button
         ><button class="text-button" @click="excludeIssue(issue)">
           排除此行，继续预览其他报价</button
-        ><small>价格未知时不要填“无”。</small>
+        ><small class="issue-tip">价格未知时不要填“无”。</small>
       </div>
       <template v-for="x in items"
         ><div
@@ -458,7 +523,8 @@ function restore(s: Snapshot) {
           <div class="tools">
             <button @click="select(true)">全选</button
             ><button @click="select(false)">取消全选</button
-            ><small>仅调节当前筛选中勾选的条目</small>
+            ><button @click="invertSelection">反选</button
+            ><small>仅作用于当前筛选的有效报价</small>
           </div>
           <div class="tools">
             <button
@@ -481,6 +547,59 @@ function restore(s: Snapshot) {
             >
               {{ sign > 0 ? '加价' : '减价' }}
             </button>
+          </div>
+          <div class="mobile-quote-list">
+            <template v-for="(x, i) in visible" :key="x.row.line + '-' + i">
+              <div
+                v-if="!i || visible[i - 1].row.event !== x.row.event"
+                class="mobile-event"
+              >
+                {{ x.row.event }}
+              </div>
+              <article
+                class="mobile-quote-card"
+                :class="{ loss: diff(x).some((v) => v < 0) }"
+              >
+                <div class="mobile-card-top">
+                  <label class="mobile-check"
+                    ><input
+                      type="checkbox"
+                      v-model="x.selected"
+                      :disabled="!x.price.length"
+                    /><span>{{ x.row.date || '未定' }}</span></label
+                  ><strong>{{ x.row.face || '—' }}</strong
+                  ><small v-if="x.row.stock">余{{ x.row.stock }}</small>
+                </div>
+                <div class="mobile-seat">
+                  {{
+                    [x.row.area, x.row.seat, x.row.note]
+                      .filter(Boolean)
+                      .join(' · ') || '—'
+                  }}
+                </div>
+                <div class="mobile-money">
+                  <div>
+                    <small>成本</small><b>{{ x.row.price || '待核对' }}</b>
+                  </div>
+                  <div>
+                    <small>加价</small
+                    ><b>{{
+                      diff(x)
+                        .map((v) => v / 100)
+                        .join(' / ') || '—'
+                    }}</b>
+                  </div>
+                  <div class="mobile-customer">
+                    <small>客户价</small
+                    ><input
+                      v-if="x.price.length"
+                      :value="money(x.price)"
+                      @change="manual(x, $event)"
+                    /><b v-else>{{ x.row.warning ? '待核对' : '无票' }}</b>
+                  </div>
+                </div>
+              </article>
+            </template>
           </div>
           <div class="grid">
             <table>
@@ -582,6 +701,39 @@ function restore(s: Snapshot) {
 .quote {
   gap: 12px;
 }
+.quote-heading {
+  display: grid;
+  gap: 4px;
+}
+.quote-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.quote-title-row h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.quote-state {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--blue);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.quote-meta {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.quote-meta span + span {
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
 .tools {
   display: flex;
   align-items: center;
@@ -664,7 +816,158 @@ details .tools {
 .quote button {
   font-size: 13px;
 }
+.issue-card {
+  gap: 8px;
+}
+.issue-card > b,
+.issue-card > p {
+  text-align: left;
+}
+.correction-prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.correction-prices label {
+  display: grid;
+  gap: 3px;
+  text-align: center;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.correction-prices input {
+  text-align: center;
+}
+.correction-save {
+  grid-column: 1/-1;
+  width: 100%;
+  justify-self: center;
+}
+.issue-tip {
+  text-align: center;
+}
+
+.mobile-quote-list {
+  display: none;
+}
+.mobile-quote-card {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px;
+  background: #fff;
+  display: grid;
+  gap: 6px;
+}
+.mobile-event {
+  padding: 6px 8px;
+  background: var(--soft);
+  border-radius: 7px;
+  text-align: left;
+  font-weight: 650;
+  color: #24457b;
+  font-size: 12px;
+}
+.mobile-card-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 24px;
+}
+.mobile-card-top strong {
+  font-size: 13px;
+  color: #24457b;
+}
+.mobile-card-top small {
+  margin-left: auto;
+}
+.mobile-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.mobile-check input {
+  width: 17px;
+  height: 17px;
+  min-height: 17px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.mobile-seat {
+  padding: 5px 7px;
+  background: #f5f7fb;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.25;
+  min-height: 28px;
+}
+.mobile-money {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  text-align: center;
+}
+.mobile-money > div {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  min-width: 0;
+}
+.mobile-money small {
+  font-size: 10px;
+}
+.mobile-money b {
+  font-size: 13px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.mobile-customer {
+  border-left: 1px solid var(--line);
+  padding-left: 6px;
+}
+.mobile-customer input {
+  width: 100%;
+  min-height: 27px;
+  height: 27px;
+  padding: 2px 3px;
+  text-align: center;
+  font-weight: 650;
+  font-size: 13px;
+}
+.mobile-quote-card.loss {
+  background: #fff5f3;
+  border-color: #efc5bf;
+}
 @media (max-width: 700px) {
+  .quote-heading {
+    padding: 2px 2px 4px;
+  }
+  .quote-title-row {
+    justify-content: space-between;
+  }
+  .quote-title-row h1 {
+    font-size: 22px;
+  }
+  .quote-state {
+    font-size: 11px;
+  }
+  .quote-meta {
+    line-height: 1.4;
+  }
+  .quote-meta span + span {
+    max-width: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .grid {
+    display: none;
+  }
+  .mobile-quote-list {
+    display: grid;
+    gap: 7px;
+  }
   .grid table,
   .grid tbody {
     display: block;
@@ -674,21 +977,24 @@ details .tools {
   }
   .grid tr {
     display: grid;
-    grid-template-columns: 30px 1fr 1fr minmax(92px, 1.25fr);
+    grid-template-columns: 28px 52px 52px minmax(94px, 1fr);
     align-items: center;
     border-bottom: 1px solid var(--line);
-    padding: 5px 0;
+    padding: 0;
   }
   .grid td {
     white-space: normal;
     overflow-wrap: anywhere;
     border: 0;
-    padding: 3px;
-    font-size: 13px;
+    padding: 0 2px;
+    font-size: 11px;
+    line-height: 1.1;
+    text-align: center;
   }
   .grid td.event {
     grid-column: 1/-1;
-    padding: 6px;
+    padding: 3px;
+    text-align: center;
   }
   .grid td:nth-child(5) {
     grid-column: 2;
@@ -705,14 +1011,29 @@ details .tools {
   .grid td::before {
     display: block;
     color: var(--quiet);
-    font-size: 11px;
+    font-size: 9px;
+    line-height: 1;
   }
   .grid td input:not([type='checkbox']) {
-    width: 100%;
-    padding-inline: 4px;
+    width: 72px;
+    max-width: 100%;
+    margin-inline: auto;
+    min-height: 25px;
+    height: 25px;
+    padding: 1px 3px;
+    line-height: 1.1;
+    text-align: center;
+  }
+  .grid td:nth-child(7) input:not([type='checkbox']) {
+    width: 78px;
   }
   .grid td:nth-child(4) {
-    text-align: right;
+    text-align: center;
+  }
+  .grid td:nth-child(5),
+  .grid td:nth-child(6),
+  .grid td:nth-child(7) {
+    text-align: center;
   }
 }
 </style>
