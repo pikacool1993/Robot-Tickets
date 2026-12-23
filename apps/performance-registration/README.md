@@ -31,3 +31,22 @@
 构建时保留仓库内 packages/quotation-engine，两个应用都通过 pnpm link: 相对路径引用它。进入「报价」即可使用内置引擎；在「规则包与本机历史」导入同引擎版本的研习室 JSON，替换当前模板，下次解析生效。更换设备或浏览器需再次导入。规则和最近 30 份手动保存的报价按账号保存在当前浏览器或应用本机存储中；演示账号也仅保存在当前设备，清除应用数据后丢失。订单演示数据仍只在内存中。
 
 粘贴原文并解析，默认零加价。筛选后批量操作只影响可见且勾选的行。直接编辑客户价可低于成本，区间请输入两个端点，如 400-500。预览选中生成逐项文本；预览全部按原排版替换价格，包括未勾选项及原有说明。复制前请核对预览。未解决的异常会阻止复制。未接入云端自动同步。
+
+### DeepSeek AI 解析
+
+点击「解析报价」左侧的「AI解析」，整份原文交给 DeepSeek 理解，返回结构化候选，核对后采用。程序只整理字段和金额的通用格式，不按具体供应商样本重新猜价。有歧义的条目保留警告，不静默丢弃；附加费用保留在备注中。AI 报价预览根据确认后的表格生成。传统规则解析仍保留。
+
+Supabase 控制台：Edge Functions → Secrets，添加 `DEEPSEEK_API_KEY`，值为 DeepSeek 官方开放平台创建的 API Key（百炼密钥不能用于 DeepSeek）。可选 `DEEPSEEK_MODEL` 覆盖默认的 `deepseek-flash` 模型。
+
+打开 `quotation-ai-parse` 的 Code 页面，将本地 `supabase/functions/quotation-ai-parse/index.ts` 完整复制到编辑器，点击 Deploy updates。函数为单文件，不需要增加其他文件。然后发布新版网页或打包 APK。旧的 `DASHSCOPE_API_KEY` 已不再使用。
+
+也可以通过已关联项目的 CLI 发布：
+
+```sh
+supabase secrets set DEEPSEEK_API_KEY=你的DeepSeekAPIKey
+supabase functions deploy quotation-ai-parse
+```
+
+密钥仅保存在 Supabase Secrets，不放入前端或 APK。函数要求有效的已登录用户及现有应用授权。接口使用 DeepSeek Chat Completions JSON 模式；余额不足、密钥错误、限流、超时、返回截断会给出具体提示。未配置服务端时，本地规则解析仍可使用。
+
+本地契约测试：`node --test supabase/functions/quotation-ai-parse/result.test.mjs`。该测试不调用真实模型，不代表模型解析准确率；正式配置密钥后仍需使用真实报价核对。

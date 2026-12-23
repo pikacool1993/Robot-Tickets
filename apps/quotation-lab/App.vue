@@ -7,6 +7,7 @@ import {
   equal,
   ruleKey,
   describeRule,
+  RULE_KIND_EXAMPLES,
   readPack,
   rulePack,
   type Rule,
@@ -162,14 +163,17 @@ function edit(n: number, r?: Rule) {
   const text = raw.value
   const title = text.match(/^(\d{3,5})\s*([^\d]+)$/)
   const amount = text.match(/^([^\d]+?)\s*\d+$/)
+  const surcharge = text.match(/([\u4e00-\u9fffA-Za-z0-9]+?)(?:\+|加)\s*\d/)
   mode.value = r
     ? r.kind || 'label'
     : title
       ? 'heading'
-      : amount
+      : surcharge
+        ? 'surcharge'
+        : amount
         ? 'label'
         : 'section'
-  prefix.value = r?.prefix ?? title?.[2] ?? amount?.[1] ?? text
+  prefix.value = r?.prefix ?? title?.[2] ?? surcharge?.[1] ?? amount?.[1] ?? text
   seat.value = r?.seat || prefix.value
 }
 const trial = computed(() => {
@@ -179,7 +183,7 @@ const trial = computed(() => {
   const r: Rule =
     mode.value === 'label'
       ? { prefix: label, seat: seat.value.trim() || label }
-      : { kind: mode.value as 'heading' | 'section', prefix: label, seat: '' }
+      : { kind: mode.value as Rule['kind'], prefix: label, seat: '' }
   const next = rules.value.filter((t) => ruleKey(t) !== editing.value)
   if (next.some((t) => ruleKey(t) === ruleKey(r)))
     return { reason: '已有相同规则，无需重复添加。' }
@@ -205,9 +209,11 @@ const trial = computed(() => {
         ? raw.value.replace(/^\d{3,5}\s*/, '') === label
         : mode.value === 'section'
           ? raw.value === label
+          : mode.value === 'surcharge'
+            ? raw.value.includes(label) && /(?:加|\+)\s*\d/.test(raw.value.slice(raw.value.indexOf(label)))
           : raw.value.replace(/\s*\d+$/, '') === label
     if (!hit) return { reason: '这条规则没有匹配选中的原文，请检查固定文字。' }
-    if (!rows.length || rows.every((row) => row.warning))
+    if (mode.value !== 'surcharge' && (!rows.length || rows.every((row) => row.warning)))
       return { reason: '没有识别出新的有效条目。若原结果正确，直接跳过即可。' }
   }
   return { rules: next, result, rows, reason: '' }
@@ -507,6 +513,7 @@ function restore(pack: Pack) {
               <option value="heading">票面 + 区域，后续报价沿用</option>
               <option value="section">区域标题，后续报价沿用</option>
               <option value="label">固定名称 + 价格</option>
+              <option value="surcharge">附加费用，不参与客户加价</option>
             </select></label
           >
           <label
@@ -515,6 +522,8 @@ function restore(pack: Pack) {
                 ? '票面后面的文字'
                 : mode === 'label'
                   ? '价格前面的文字'
+                  : mode === 'surcharge'
+                    ? '附加费用名称'
                   : '区域名称'
             }}<input v-model="prefix" /></label
           ><label v-if="mode === 'label'"
@@ -525,6 +534,8 @@ function restore(pack: Pack) {
               ? '例如 1580极致玩家，只填极致玩家'
               : mode === 'label'
                 ? '例如 专席1800，只填专席'
+                : mode === 'surcharge'
+                  ? RULE_KIND_EXAMPLES.surcharge
                 : '例如 贵宾席，填写完整标题'
           }}</small>
           <p v-if="error || trial?.reason" class="alert">

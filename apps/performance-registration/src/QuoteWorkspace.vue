@@ -28,6 +28,29 @@ const source = ref(''),
   output = ref<HTMLTextAreaElement>()
 const issues = ref<{ line: number; reason: string }[]>([]),
   positions = ref<Position[]>([])
+type AiFullSuggestion = { line: number; rows: Row[] }
+const aiFullBusy = ref(false)
+const aiFullSuggestions = ref<AiFullSuggestion[]>([])
+const aiParsedWhole = ref(false)
+const aiCandidateSource = ref('')
+async function aiInvokeError(error: unknown) {
+  const context = (error as { context?: Response } | null)?.context
+  if (context instanceof Response) {
+    try {
+      const body = await context.clone().json()
+      if (typeof body?.error === 'string') return body.error
+      return JSON.stringify(body)
+    } catch {
+      try {
+        const text = await context.clone().text()
+        if (text) return text.slice(0, 500)
+      } catch {
+        // Fall back to the SDK error text.
+      }
+    }
+  }
+  return error instanceof Error ? error.message : String(error)
+}
 const excludedLines = ref<number[]>([]),
   correctionPrices = ref<Record<number, string[]>>({})
 type Item = { row: Row; cost: number[]; price: number[]; selected: boolean }
@@ -38,6 +61,7 @@ type Snapshot = {
   positions: Position[]
   excludedLines?: number[]
   revision: string
+  aiParsedWhole?: boolean
   at: string
 }
 const history = ref<Snapshot[]>([])
@@ -84,7 +108,7 @@ async function syncCloudRules() {
       .select('release,engine_version,rules')
       .eq('is_published', true)
       .maybeSingle()
-    if (error) throw error
+    if (error) throw Error(await aiInvokeError(error))
     if (!data) return
     const next = readPack(
       JSON.stringify({
@@ -163,6 +187,8 @@ function clear() {
   positions.value = []
   excludedLines.value = []
   correctionPrices.value = {}
+  aiFullSuggestions.value = []
+  aiParsedWhole.value = false
 }
 async function paste() {
   try {
@@ -171,9 +197,77 @@ async function paste() {
     problem.value = '请在输入框内长按或按 Ctrl+V 粘贴。'
   }
 }
+
+async function parseWholeQuoteWithAi() {
+  if (aiFullBusy.value) return
+  if (!source.value.trim()) {
+    problem.value = '请先粘贴供应商报价文本。'
+    return
+  }
+  if (!supabase || isDemo) {
+    problem.value = 'AI解析需要连接已配置的 SuperStar 云端项目。'
+    return
+  }
+  if (items.value.length && !confirm('AI重新解析会替换当前条目并重置本次调价，继续？')) return
+  aiFullBusy.value = true
+  const submitted = source.value
+  aiFullSuggestions.value = []
+  problem.value = message.value = ''
+  try {
+    const { data, error } = await supabase.functions.invoke('quotation-ai-parse', {
+      body: { mode: 'full', source: submitted },
+    })
+    if (error) throw Error(await aiInvokeError(error))
+    const suggestions = (data as { groups?: AiFullSuggestion[] })?.groups
+    if (source.value !== submitted) throw Error('原文已变更，请重新点击 AI解析。')
+    if (!Array.isArray(suggestions) || !suggestions.length || suggestions.length > 300)
+      throw Error('AI没有识别出可用报价条目。')
+    const lines = source.value.split(/\r?\n/)
+    const checked = suggestions.map((group) => {
+      if (!Number.isInteger(group.line) || group.line < 0 || group.line > lines.length || !Array.isArray(group.rows) || !group.rows.length || group.rows.length > 100 || group.rows.some((row) => typeof row.price !== 'string'))
+        throw Error(`第 ${group.line} 行 AI 候选格式无效，请检查原文。`)
+      return group
+    }).sort((a, b) => a.line - b.line)
+    aiFullSuggestions.value = checked
+    aiCandidateSource.value = submitted
+  } catch (error) {
+    problem.value = await aiInvokeError(error)
+  } finally {
+    aiFullBusy.value = false
+  }
+}
+
+function acceptWholeQuoteAi() {
+  if (!aiFullSuggestions.value.length) return
+  if (source.value !== aiCandidateSource.value) {
+    problem.value = '原文已变更，请重新点击 AI解析。'
+    aiFullSuggestions.value = []
+    return
+  }
+  const nextItems: Item[] = []
+  for (const group of aiFullSuggestions.value) {
+    nextItems.push(...group.rows.map((row) => {
+      const hasPrice = /^(?:无|\d[\d,]*(?:\.\d{1,2})?)(?:\s*-\s*\d[\d,]*(?:\.\d{1,2})?)?$/.test(row.price)
+      return make({ ...row, warning: [row.warning, hasPrice ? '' : 'AI价格待人工核对'].filter(Boolean).join('；'), repair: undefined })
+    }))
+  }
+  items.value = nextItems
+  positions.value = []
+  original.value = source.value
+  revision.value = 'DeepSeek AI'
+  issues.value = []
+  excludedLines.value = []
+  correctionPrices.value = {}
+  aiFullSuggestions.value = []
+  aiParsedWhole.value = true
+  filter.value = ''
+  message.value = `AI解析完成，共 ${nextItems.length} 条。请核对日期、票面和价格。`
+}
+
 function parseSource() {
   if (items.value.length && !confirm('重新解析会重置本次调价，继续？')) return
   const audit = inspect(source.value, pack.value?.rules)
+  aiParsedWhole.value = false
   items.value = audit.rows.map(make)
   positions.value = audit.positions
   original.value = source.value
@@ -314,7 +408,15 @@ function show(only: boolean) {
               .join(' '),
           )
           .join('\n')
-      : customerText(
+      : aiParsedWhole.value
+        ? items.value
+            .map(({ row: r, price }) =>
+              [r.event, r.date, r.face, r.area, r.seat, money(price), r.stock && '余' + r.stock, r.note]
+                .filter(Boolean)
+                .join(' '),
+            )
+            .join('\n')
+        : customerText(
           original.value,
           positions.value,
           items.value.map((x) => money(x.price) || '无'),
@@ -365,6 +467,7 @@ function save() {
     positions: positions.value,
     excludedLines: excludedLines.value,
     revision: revision.value,
+    aiParsedWhole: aiParsedWhole.value,
     at: new Date().toLocaleString(),
   }
   void saveCloud(snapshot)
@@ -390,6 +493,7 @@ function restore(s: Snapshot) {
   positions.value = h.positions
   excludedLines.value = h.excludedLines || []
   revision.value = h.revision
+  aiParsedWhole.value = h.aiParsedWhole ?? (h.revision === 'DeepSeek AI' || h.revision === '百炼 AI')
 }
 </script>
 <template>
@@ -438,17 +542,36 @@ function restore(s: Snapshot) {
       <div class="between">
         <button @click="clear">清空</button
         ><small v-if="items.length && stale">原文已变更，请重新解析</small
-        ><button
-          class="primary"
-          :disabled="!source.trim()"
-          @click="parseSource"
-        >
-          {{ items.length ? '重新解析' : '解析报价' }}
-        </button>
+        ><div class="quote-parse-actions">
+          <button :disabled="!source.trim() || aiFullBusy" @click="parseWholeQuoteWithAi">
+            {{ aiFullBusy ? 'AI解析中…' : 'AI解析' }}
+          </button>
+          <button class="primary" :disabled="!source.trim()" @click="parseSource">
+            {{ items.length ? '重新解析' : '解析报价' }}
+          </button>
+        </div>
       </div>
     </div>
     <p v-if="problem" class="error">{{ problem }}</p>
     <small v-else role="status">{{ message }}</small>
+    <div v-if="aiFullSuggestions.length" class="panel stack ai-full-preview">
+      <b>整份报价候选 · {{ aiFullSuggestions.reduce((count, group) => count + group.rows.length, 0) }} 条</b>
+      <div v-for="(group, index) in aiFullSuggestions" :key="`${group.line}-${index}`" class="stack">
+        <small>{{ group.line ? '第' + group.line + '行' : '待核对行号' }}</small>
+        <div v-for="(row, rowIndex) in group.rows" :key="rowIndex" class="stack">
+          <p>{{ [row.event, row.date, row.face, row.area, row.seat, row.price, row.note].filter(Boolean).join(' · ') }}</p>
+          <div class="tools" v-if="row.warning">
+            <small class="error">{{ row.warning }}</small>
+            <input v-model.trim="row.price" placeholder="核对基础成本" />
+            <button @click="row.warning = ''">已核对，确认此项</button>
+          </div>
+        </div>
+      </div>
+      <div class="tools">
+        <button class="primary" @click="acceptWholeQuoteAi">采用整份候选</button>
+        <button @click="aiFullSuggestions = []">取消</button>
+      </div>
+    </div>
     <template v-if="!stale">
       <div class="panel stack issue-card" v-for="issue in issues">
         <b>第 {{ issue.line }} 行 · {{ issue.reason }}</b>
@@ -734,6 +857,13 @@ function restore(s: Snapshot) {
   padding-left: 10px;
   border-left: 1px solid var(--line);
 }
+.quote-parse-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
 .tools {
   display: flex;
   align-items: center;
@@ -821,6 +951,10 @@ details .tools {
 }
 .issue-card > b,
 .issue-card > p {
+  text-align: left;
+}
+.ai-full-preview > p {
+  margin: 0;
   text-align: left;
 }
 .correction-prices {

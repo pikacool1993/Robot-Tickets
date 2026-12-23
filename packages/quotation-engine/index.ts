@@ -54,7 +54,7 @@ export const RULE_KIND_EXAMPLES: Record<RuleKind, string> = {
   'multi-date': '380-1300/无/无 → 12.31=1300，1.1=无，1.2=无',
   range: '看台300-400 → +100后为看台400-500',
   'stock-suffix': '1排28内6500余1 → 成本6500，余票1，不给余票加价',
-  surcharge: '选区+100 → 保留原文，不参与基础报价加价',
+  surcharge: '前10排1300 选区+100 → 基础价1300，备注选区+100，附加费不参与调价',
   'combined-area': 'F1/4/5 2000 → 区域F1/4/5作为整体，成本2000',
 }
 export function ruleKindExample(kind?: RuleKind) {
@@ -142,9 +142,20 @@ export function parse(
     standing = '',
     section = ''
   for (const [i, raw] of text.split(/\r?\n/).entries()) {
-    const s = raw.trim()
+    let s = raw.trim()
     if (!s) continue
     let note = ''
+    const surchargeRule = rules.find(
+      (rule) => rule.kind === 'surcharge' && rule.prefix && s.includes(rule.prefix),
+    )
+    if (surchargeRule) {
+      const start = s.indexOf(surchargeRule.prefix)
+      const tail = s.slice(start)
+      if (/(?:加|\+)\s*\d/.test(tail)) {
+        note = tail
+        s = s.slice(0, start).trim()
+      }
+    }
     function locate(start: number, length: number, count: number) {
       positions?.push({
         line: i + 1,
@@ -180,7 +191,7 @@ export function parse(
       )
     )
       continue
-    if (/(?:加|\+)\s*\d/.test(s)) continue // surcharges stay in the source
+    if (/(?:加|\+)\s*\d/.test(s)) continue // unknown surcharge syntax stays in the source
     const header = matchHeader(s, rules)
     if (header) {
       face = header.face
@@ -335,7 +346,9 @@ export function parse(
       })
       continue
     }
-    note = s.match(/[（(]([^()（）]*)[）)]$/)?.[1] || ''
+    note = [note, s.match(/[（(]([^()（）]*)[）)]$/)?.[1] || '']
+      .filter(Boolean)
+      .join(' ')
     const clean = s.replace(/[（(][^()（）]*[）)]$/, '').trim()
     const parts = clean.split(/\s+(?=\d+(?:排|内))/)
     let inherited = ''
@@ -636,7 +649,11 @@ export function inspect(text: string, rules: Rule[] = [], expected?: Row[]) {
         flag(n, '疑似遗漏报价')
       continue
     }
-    if (protectedLine) flag(n, '附加费被识别为基础报价')
+    if (
+      protectedLine &&
+      !actual.some((row) => /(?:加|\+)\s*\d/.test(row.note || ''))
+    )
+      flag(n, '附加费被识别为基础报价')
     if (target.some((r) => r.warning || r.repair)) {
       flag(n, target.find((r) => r.warning)?.warning || '需要确认')
       continue
