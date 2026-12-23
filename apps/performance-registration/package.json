@@ -3,11 +3,15 @@
   "version": "0.5.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.mjs",
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
+    "desktop:renderer": "vue-tsc --noEmit && vite build --base ./ --outDir dist-desktop",
+    "desktop:dev": "pnpm desktop:renderer && electron .",
+    "desktop:build": "pnpm desktop:renderer && electron-builder --win --x64",
     "android:sync": "pnpm build && cap sync android",
     "android:build": "pnpm android:sync && cd android && .\\gradlew.bat assembleDebug"
   },
@@ -21,6 +25,8 @@
   "devDependencies": {
     "@capacitor/cli": "8.6.3",
     "@vitejs/plugin-vue": "^5.2.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.7",
     "vue-tsc": "^2.2.0"

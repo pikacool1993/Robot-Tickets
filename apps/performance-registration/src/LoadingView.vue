@@ -1,5 +1,7 @@
 <script setup lang="ts">
 defineProps<{ mode: 'auth' | 'formal' | 'intent' | 'stats'; compact?: boolean }>()
+const starUrl = import.meta.env.BASE_URL + 'star.svg'
+const iconUrl = import.meta.env.BASE_URL + 'icon.svg'
 const labels = { auth: '正在验证登录', formal: '正在读取演出订单', intent: '正在读取意向客户', stats: '正在汇总演出数据' }
 </script>
 
@@ -17,7 +19,7 @@ const labels = { auth: '正在验证登录', formal: '正在读取演出订单',
     </svg>
     <div class="status-line">
       <div class="mark" aria-hidden="true">
-        <img v-if="mode === 'auth' || mode === 'formal'" class="star" :src="mode === 'auth' ? '/star.svg' : '/icon.svg'" alt="">
+        <img v-if="mode === 'auth' || mode === 'formal'" class="star" :src="mode === 'auth' ? starUrl : iconUrl" alt="">
         <svg v-else viewBox="0 0 32 32">
           <g v-if="mode === 'intent'">
             <circle cx="13" cy="11" r="5"/><path d="M4 26a9 8 0 0 1 18 0M22 7a5 5 0 0 1 0 9m2 3q5 2 5 7"/>

@@ -26,6 +26,23 @@
 
 将 Pages 项目的根目录设为 `apps/performance-registration`，构建命令设为 `pnpm build`，输出目录设为 `dist`。在 Pages 的构建环境变量内设置 `VITE_SUPABASE_URL` 与 `VITE_SUPABASE_PUBLISHABLE_KEY`。应用只需静态托管。若改用 Supabase 自定义域名，在 [响应头配置](public/_headers) 的 `connect-src` 添加该域名。
 
+## 一键打包
+
+在 Windows 上双击项目目录里的 `build-apk.cmd` 或 `build-exe.cmd`。脚本会安装锁定的依赖，再运行对应的打包命令。Android 脚本需要 Android SDK，并会在未设置 `JAVA_HOME` 时尝试使用默认安装位置的 Android Studio JDK，输出 `android/app/build/outputs/apk/debug/app-debug.apk`。Windows 脚本输出 x64 安装版和便携版到 `release`。两个脚本默认暂停以便查看结果，在终端执行时可以传入 `--no-pause`。
+
+## Windows 客户端
+
+在 Windows PowerShell 中进入 `apps/performance-registration`，确认已配置 `.env.local`，再运行：
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm desktop:dev
+```
+
+确认能打开桌面窗口后，关闭窗口并运行 `pnpm desktop:build`。它会在 `release` 下生成 Windows x64 的 `SuperStar-0.5.0-Setup-x64.exe`（安装版）和 `SuperStar-0.5.0-Portable-x64.exe`（便携版）。首次运行可能需要下载 Electron 和打包工具。默认未配置代码签名。
+
+桌面版独立构建到 `dist-desktop`，不改变网页和 Android 的 `dist`。桌面版使用同一个 Supabase 项目，登录和 AI 解析仍需联网。DeepSeek 密钥继续保存在 Supabase Secrets 中。
+
 ## v0.5.0 客户报价
 
 构建时保留仓库内 packages/quotation-engine，两个应用都通过 pnpm link: 相对路径引用它。进入「报价」即可使用内置引擎；在「规则包与本机历史」导入同引擎版本的研习室 JSON，替换当前模板，下次解析生效。更换设备或浏览器需再次导入。规则和最近 30 份手动保存的报价按账号保存在当前浏览器或应用本机存储中；演示账号也仅保存在当前设备，清除应用数据后丢失。订单演示数据仍只在内存中。

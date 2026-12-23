@@ -1,0 +1,17 @@
+appId: com.performance.registration
+productName: SuperStar
+directories:
+  output: release
+files:
+  - electron/main.mjs
+  - dist-desktop/**/*
+  - '!node_modules/**/*'
+npmRebuild: false
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  artifactName: SuperStar-${version}-Setup-${arch}.${ext}
+portable:
+  artifactName: SuperStar-${version}-Portable-${arch}.${ext}
